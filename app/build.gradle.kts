@@ -11,7 +11,7 @@ android {
     namespace = "dev.pgaxis.musicaxs"
     compileSdk {
         version = release(37) {
-            minorApiLevel = 0
+            minorApiLevel = 2
         }
     }
 
@@ -19,8 +19,8 @@ android {
         applicationId = "dev.pgaxis.musicaxs"
         minSdk = 25
         targetSdk = 37
-        versionCode = 38
-        versionName = "1.14.2"
+        versionCode = 39
+        versionName = "1.15.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

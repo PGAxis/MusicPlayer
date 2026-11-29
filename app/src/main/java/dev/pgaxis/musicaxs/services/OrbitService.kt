@@ -3,6 +3,7 @@ package dev.pgaxis.musicaxs.services
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -12,10 +13,12 @@ import dev.pgaxis.musicaxs.orbit.ConnectedPeer
 import dev.pgaxis.musicaxs.orbit.DiscoveredHost
 import dev.pgaxis.musicaxs.orbit.IncomingMessage
 import dev.pgaxis.musicaxs.orbit.OrbitAudioChannel
+import dev.pgaxis.musicaxs.orbit.OrbitAudioProtocol
 import dev.pgaxis.musicaxs.orbit.OrbitConnectionManager
 import dev.pgaxis.musicaxs.orbit.OrbitConnectionState
 import dev.pgaxis.musicaxs.orbit.OrbitMessage
 import dev.pgaxis.musicaxs.orbit.OrbitPeerIdentity
+import dev.pgaxis.musicaxs.orbit.OrbitProtocol
 import dev.pgaxis.musicaxs.orbit.OrbitQrCode
 import dev.pgaxis.musicaxs.orbit.OrbitSession
 import dev.pgaxis.musicaxs.orbit.OrbitSocketManager
@@ -219,6 +222,13 @@ class OrbitService private constructor(context: Context) {
                 audioChannel.serveRequest(message.requestId, message.localSongId, message.position, host)
             }
 
+            is OrbitMessage.ArtworkRequest -> {
+                val session = _currentSession.value ?: return
+                if (session.isHost || incoming.from.deviceId != session.hostDeviceId) return
+                val host = audioHostAddress() ?: return
+                audioChannel.serveArtworkRequest(message.requestId, message.localSongId, host)
+            }
+
             else -> Unit
         }
     }
@@ -316,6 +326,20 @@ class OrbitService private constructor(context: Context) {
     fun audioHostAddress(): String? = when (val s = connectionState.value) {
         is OrbitConnectionState.Connected -> if (s.isGroupOwner) "127.0.0.1" else s.groupOwnerAddress
         else -> null
+    }
+
+    // The Coil fetcher and the media session bitmap loader call this off the main thread.
+    fun loadArtwork(uri: Uri): ByteArray? {
+        if (uri.scheme != OrbitAudioProtocol.SCHEME) return null
+        val ownerId = uri.authority ?: return null
+        val songId = uri.lastPathSegment?.toLongOrNull() ?: return null
+        val session = _currentSession.value ?: return null
+        if (!session.isHost && orbitPeers.value.none {
+                it.deviceId == session.hostDeviceId && it.protocolVersion >= OrbitProtocol.ARTWORK_VERSION
+            }
+        ) return null
+        val host = audioHostAddress() ?: return null
+        return audioChannel.requestArtwork(host, ownerId, songId)
     }
 
     fun leaveSession() {

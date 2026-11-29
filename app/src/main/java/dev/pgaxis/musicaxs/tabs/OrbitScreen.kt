@@ -428,7 +428,6 @@ private fun StartJoinButtons(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OwnerDropdown(
     owners: List<OrbitOwner>,

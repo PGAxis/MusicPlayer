@@ -6,7 +6,8 @@ import org.json.JSONException
 import org.json.JSONObject
 
 object OrbitProtocol {
-    const val VERSION = 1
+    const val ARTWORK_VERSION = 2
+    const val VERSION = ARTWORK_VERSION
 }
 
 sealed interface OrbitMessage {
@@ -27,6 +28,8 @@ sealed interface OrbitMessage {
 
     data class StreamRequest(val requestId: String, val localSongId: Long, val position: Long) : OrbitMessage
 
+    data class ArtworkRequest(val requestId: String, val localSongId: Long) : OrbitMessage
+
     data object Unknown : OrbitMessage
 
     companion object {
@@ -39,6 +42,11 @@ sealed interface OrbitMessage {
             "library_chunk" -> parseLibraryChunk(json)
             "roster" -> parseRoster(json)
             "stream_request" -> parseStreamRequest(json)
+            "artwork_request" -> try {
+                ArtworkRequest(json.getString("requestId"), json.getLong("songId"))
+            } catch (_: JSONException) {
+                Unknown
+            }
             else -> Unknown
         }
 
@@ -113,6 +121,11 @@ fun OrbitMessage.toJson(): JSONObject = when (this) {
         put("requestId", requestId)
         put("songId", localSongId)
         put("position", position)
+    }
+    is OrbitMessage.ArtworkRequest -> JSONObject().apply {
+        put("type", "artwork_request")
+        put("requestId", requestId)
+        put("songId", localSongId)
     }
     // Receive-only; never meant to be sent.
     is OrbitMessage.Unknown -> JSONObject().apply { put("type", "unknown") }

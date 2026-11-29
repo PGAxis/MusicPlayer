@@ -24,12 +24,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
+import androidx.core.net.toUri
 import androidx.palette.graphics.Palette
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import dev.pgaxis.musicaxs.R
 import dev.pgaxis.musicaxs.contrastColor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun MorphingAlbumArt(
@@ -47,7 +50,7 @@ fun MorphingAlbumArt(
 
     LaunchedEffect(songUri) {
         val request = ImageRequest.Builder(context)
-            .data(songUri)
+            .data(songUri?.toUri())
             .size(fetchSizePx)
             .build()
         when (val result = context.imageLoader.execute(request)) {
@@ -55,13 +58,12 @@ fun MorphingAlbumArt(
                 val bmp = (result.drawable as BitmapDrawable)
                     .bitmap.copy(Bitmap.Config.ARGB_8888, false)
                 artBitmap = bmp
-                Palette.from(bmp).generate { palette ->
-                    palette?.getDominantColor(Color.DarkGray.toArgb())
-                        ?.let { dominant ->
-                            onBgColorChange(Color(dominant))
-                            onTxtColorChange(Color(dominant).contrastColor())
-                        }
+                val dominant = withContext(Dispatchers.Default) {
+                    Palette.from(bmp).generate().getDominantColor(Color.DarkGray.toArgb())
                 }
+                val color = Color(dominant)
+                onBgColorChange(color)
+                onTxtColorChange(color.contrastColor())
             }
             else -> {
                 artBitmap = null

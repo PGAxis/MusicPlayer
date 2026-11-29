@@ -1,0 +1,7 @@
+Bug fixes:
+- Reordering songs in a playlist is smoother, even when the queue follows that playlist
+- Fixed compatibility with the updated Material 3 library for the seek bar, list rows and settings menus
+
+Additions:
+- Orbit now shows album art for shared songs in the song list, queue, player and playback notification
+- Album art is fetched from the device sharing the song

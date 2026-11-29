@@ -115,17 +115,19 @@ object AlbumArtPreloader {
         val key = cacheKey(song)
         val cacheFile = File(dir, "$key.jpg")
         val sentinel = File(dir, "$key.none")
+        val artwork = extractArtwork(context, song)
 
+        deleteOldCacheFiles(dir, song.id)
+        if (artwork != null) cacheFile.writeBytes(artwork)
+        else sentinel.createNewFile()
+    }
+
+    internal fun extractArtwork(context: Context, song: Song): ByteArray? {
         val mmr = MediaMetadataRetriever()
         try {
             mmr.setDataSource(context, song.uri)
             val art = mmr.embeddedPicture
-            if (art != null && art.isNotEmpty()) {
-                // needs to delete both .none (if there were any) and .jpg (if there were any)
-                deleteOldCacheFiles(dir, song.id)
-                cacheFile.writeBytes(art)
-                return
-            }
+            if (art != null && art.isNotEmpty()) return art
         } catch (_: Exception) {}
         finally { mmr.release() }
 
@@ -135,19 +137,12 @@ object AlbumArtPreloader {
                 val uri = "content://media/external/audio/albumart/$albumId".toUri()
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     val bytes = stream.readBytes()
-                    if (bytes.isNotEmpty()) {
-                        // needs to delete both .none (if there were any) and .jpg (if there were any)
-                        deleteOldCacheFiles(dir, song.id)
-                        cacheFile.writeBytes(bytes)
-                        return
-                    }
+                    if (bytes.isNotEmpty()) return bytes
                 }
             } catch (_: Exception) {}
         }
 
-        // needs to delete both .none (if there were any) and .jpg (if there were any)
-        deleteOldCacheFiles(dir, song.id)
-        sentinel.createNewFile()
+        return null
     }
 
     private fun resolveAlbumId(context: Context, uri: Uri): String? {

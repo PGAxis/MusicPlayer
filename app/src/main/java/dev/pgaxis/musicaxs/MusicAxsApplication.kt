@@ -12,6 +12,8 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import dev.pgaxis.musicaxs.services.AlbumArtFetcher
 import dev.pgaxis.musicaxs.services.MusicService
+import dev.pgaxis.musicaxs.services.OrbitArtworkFetcher
+import dev.pgaxis.musicaxs.services.OrbitArtworkModel
 import dev.pgaxis.musicaxs.settings.SettingsSave
 import org.jaudiotagger.tag.TagOptionSingleton
 import org.jaudiotagger.tag.id3.valuepair.TextEncoding
@@ -58,6 +60,8 @@ class MusicAxsApplication : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
             .components {
+                add(OrbitArtworkModel.SongUriMapper())
+                add(OrbitArtworkFetcher.Factory())
                 add(AlbumArtFetcher.Factory(this@MusicAxsApplication))
             }
             .memoryCache {

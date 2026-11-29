@@ -201,7 +201,6 @@ fun PlaylistsScreen(
                     HorizontalDivider()
 
                     ListItem(
-                        headlineContent = { Text(stringResource(R.string.pls_scr_import_desc)) },
                         leadingContent = {
                             Icon(
                                 painter = painterResource(R.drawable.import_icon),
@@ -213,11 +212,13 @@ fun PlaylistsScreen(
                             showSheet = false
                             importLauncher.launch(arrayOf("audio/x-mpegurl", "audio/mpegurl", "*/*"))
                         }
-                    )
+                    ) {
+                        Text(stringResource(R.string.pls_scr_import_desc))
+                    }
 
                     // Export
                     if (playlists.isEmpty()) {
-                        ListItem(headlineContent = { Text(stringResource(R.string.pls_scr_export_desc)) })
+                        ListItem { Text(stringResource(R.string.pls_scr_export_desc)) }
                     } else {
                         Text(stringResource(R.string.pls_scr_export), fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
@@ -225,14 +226,15 @@ fun PlaylistsScreen(
                             val songCount by playlist.songCount.collectAsStateWithLifecycle()
 
                             ListItem(
-                                headlineContent = { Text(playlist.name) },
                                 supportingContent = { Text(pluralStringResource(R.plurals.track_count, songCount, songCount)) },
                                 modifier = Modifier.clickable {
                                     showSheet = false
                                     exportTargetPlaylist = playlist
                                     exportLauncher.launch("${playlist.name}.m3u")
                                 }
-                            )
+                            ) {
+                                Text(playlist.name)
+                            }
                         }
                     }
                 }

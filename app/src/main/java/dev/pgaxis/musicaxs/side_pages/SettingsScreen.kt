@@ -30,11 +30,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.Icon
@@ -44,11 +48,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -74,8 +81,6 @@ import dev.pgaxis.musicaxs.models.labelRes
 import dev.pgaxis.musicaxs.services.Theme
 import dev.pgaxis.musicaxs.templates.ListDivider
 import dev.pgaxis.musicaxs.templates.SideScreenHeader
-import kotlin.collections.component1
-import kotlin.collections.component2
 
 enum class SettingsEntryType {
     TEXT,
@@ -138,7 +143,7 @@ fun SettingsScreen(
                 SettingsEntryRow(
                     title = stringResource(R.string.set_scr_smart_limit),
                     description = stringResource(R.string.set_scr_smart_limit_desc),
-                    value = vm.settings.smartLimitInput,
+                    value = { vm.settings.smartLimitInput },
                     onValueChange = vm::onSmartLimitChanged,
                     onCleared = vm::onSmartLimitCleared,
                     type = SettingsEntryType.NUMBER
@@ -149,7 +154,7 @@ fun SettingsScreen(
                 SettingsEntryRow(
                     title = stringResource(R.string.set_scr_art_limit),
                     description = stringResource(R.string.set_scr_art_limit_desc),
-                    value = vm.settings.maxArtItemsInput,
+                    value = { vm.settings.maxArtItemsInput },
                     onValueChange = vm::onMaxArtChanged,
                     onCleared = vm::onMaxArtCleared,
                     type = SettingsEntryType.NUMBER
@@ -259,7 +264,7 @@ fun SettingsScreen(
                 SettingsEntryRow(
                     title = stringResource(R.string.set_scr_orbit_name),
                     description = stringResource(R.string.set_scr_orbit_name_desc),
-                    value = vm.orbitDeviceName,
+                    value = { vm.orbitDeviceName },
                     onValueChange = vm::onOrbitDeviceNameChanged,
                     type = SettingsEntryType.TEXT
                 )
@@ -401,7 +406,6 @@ fun SettingsToggleRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsDropdownRow(
     title: String,
@@ -558,18 +562,36 @@ fun SettingsActionButtonRow(
 fun SettingsEntryRow(
     title: String,
     description: String? = null,
-    value: String,
+    value: () -> String,
     onValueChange: (String) -> Unit,
-    onCleared: () -> Unit = {},
+    onCleared: (() -> Unit)? = null,
     type: SettingsEntryType = SettingsEntryType.TEXT
 ) {
     var focused by remember { mutableStateOf(false) }
+    val fieldState = remember { TextFieldState(value()) }
+    val readValue by rememberUpdatedState(value)
+    val updateValue by rememberUpdatedState(onValueChange)
+    LaunchedEffect(fieldState) {
+        var lastStoredValue = readValue()
+        snapshotFlow { readValue() to fieldState.text.toString() }.collect { (stored, edited) ->
+            if (stored == lastStoredValue && edited != stored) {
+                updateValue(edited)
+            }
+            // Read back the value because the settings setter may normalize the edit.
+            lastStoredValue = readValue()
+            if (fieldState.text.toString() != lastStoredValue) {
+                fieldState.setTextAndPlaceCursorAtEnd(lastStoredValue)
+            }
+        }
+    }
+
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val fieldText = fieldState.text.toString()
 
-    val fieldWidth = remember(value) {
+    val fieldWidth = remember(fieldText, textMeasurer, density) {
         val textPx = textMeasurer.measure(
-            text = value.ifEmpty { "0" },
+            text = fieldText.ifEmpty { "0" },
             style = TextStyle(fontSize = 16.sp)
         ).size.width
         with(density) { (textPx.toDp() + 24.dp).coerceIn(48.dp, 140.dp) }
@@ -596,16 +618,13 @@ fun SettingsEntryRow(
             Spacer(modifier = Modifier.width(12.dp))
 
             BasicTextField(
-                value = value,
-                onValueChange = { new ->
-                    when (type) {
-                        SettingsEntryType.NUMBER -> if (new.isEmpty() || new.all { it.isDigit() }) {
-                            onValueChange(new)
-                        }
-                        SettingsEntryType.TEXT -> onValueChange(new)
+                state = fieldState,
+                inputTransformation = if (type == SettingsEntryType.NUMBER) {
+                    InputTransformation {
+                        if (asCharSequence().any { !it.isDigit() }) revertAllChanges()
                     }
-                },
-                singleLine = true,
+                } else null,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 textStyle = TextStyle(
                     fontSize = 16.sp,
                     color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -617,8 +636,10 @@ fun SettingsEntryRow(
                 modifier = Modifier
                     .width(fieldWidth)
                     .onFocusChanged { state ->
-                        if (focused && !state.isFocused && value.isEmpty()) {
+                        if (onCleared != null && focused && !state.isFocused && fieldState.text.isEmpty()) {
                             onCleared()
+                            val restored = readValue()
+                            if (restored.isNotEmpty()) fieldState.setTextAndPlaceCursorAtEnd(restored)
                         }
                         focused = state.isFocused
                     }

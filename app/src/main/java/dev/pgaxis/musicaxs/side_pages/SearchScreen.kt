@@ -214,10 +214,11 @@ fun SearchScreen(
                     }
                     items(items = if (expandedPart == Expanded.ARTISTS) results.artists else results.artists.take(5), key = { "artist_${it.name}" }) { artist ->
                         ListItem(
-                            headlineContent = { Text(artist.name, fontWeight = FontWeight.Medium) },
                             supportingContent = { Text(pluralStringResource(R.plurals.song_count, artist.songCount, artist.songCount)) },
                             modifier = Modifier.clickable { onOpenArtist(Uri.encode(artist.name)) }
-                        )
+                        ) {
+                            Text(artist.name, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
 
@@ -237,7 +238,6 @@ fun SearchScreen(
                     }
                     items(items = if (expandedPart == Expanded.ALBUMS) results.albums else results.albums.take(5), key = { "album_${it.name}" }) { album ->
                         ListItem(
-                            headlineContent = { Text(album.name, fontWeight = FontWeight.Medium) },
                             supportingContent = { Text(pluralStringResource(R.plurals.song_count, album.size, album.size)) },
                             leadingContent = {
                                 AsyncImage(
@@ -250,7 +250,9 @@ fun SearchScreen(
                                 )
                             },
                             modifier = Modifier.clickable { onOpenAlbum(album.id.toString()) }
-                        )
+                        ) {
+                            Text(album.name, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
             }

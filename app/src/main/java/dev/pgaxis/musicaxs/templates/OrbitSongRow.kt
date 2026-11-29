@@ -1,6 +1,5 @@
 package dev.pgaxis.musicaxs.templates
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -20,7 +19,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import dev.pgaxis.musicaxs.R
+import dev.pgaxis.musicaxs.funcs.artworkUri
 import dev.pgaxis.musicaxs.funcs.placeholderUri
 import dev.pgaxis.musicaxs.models.OrbitSong
 import dev.pgaxis.musicaxs.services.MusicService
@@ -46,10 +47,13 @@ fun OrbitSongRow(song: OrbitSong) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(15.dp)
     ) {
-        // Album art for shared songs is feature #1; default cover until then.
-        Image(
-            painter = painterResource(R.drawable.default_cover),
+        val defaultCover = painterResource(R.drawable.default_cover)
+        AsyncImage(
+            model = song.artworkUri(),
             contentDescription = "Album art",
+            placeholder = defaultCover,
+            error = defaultCover,
+            fallback = defaultCover,
             modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)),
             contentScale = ContentScale.Crop
         )

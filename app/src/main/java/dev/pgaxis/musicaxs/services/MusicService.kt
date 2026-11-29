@@ -54,6 +54,8 @@ import dev.pgaxis.musicaxs.models.PodcastEpisode
 import dev.pgaxis.musicaxs.models.PodcastFeed
 import dev.pgaxis.musicaxs.models.QueueItemSource
 import dev.pgaxis.musicaxs.models.Song
+import dev.pgaxis.musicaxs.orbit.OrbitArtwork
+import dev.pgaxis.musicaxs.orbit.OrbitAudioProtocol
 import dev.pgaxis.musicaxs.orbit.OrbitDataSource
 import dev.pgaxis.musicaxs.orbit.OrbitRoutingDataSource
 import dev.pgaxis.musicaxs.repositories.OrbitRepository
@@ -138,6 +140,13 @@ class EmbeddedArtBitmapLoader(
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
         return MoreExecutors.listeningDecorator(executor).submit<Bitmap> {
+            if (uri.scheme == OrbitAudioProtocol.SCHEME) {
+                val art = OrbitService.peekInstance()?.loadArtwork(uri)
+                    ?: throw IllegalStateException("No Orbit artwork found for $uri")
+                return@submit OrbitArtwork.decode(art)
+                    ?: throw IllegalStateException("Invalid Orbit artwork for $uri")
+            }
+
             val bitmap = cachedArtFor(uri) ?: run {
                 val mmr = MediaMetadataRetriever()
                 try {
@@ -200,6 +209,9 @@ class MusicService : MediaSessionService() {
     private var playStartTime: Long = 0L
     private var wasPlayingBeforeTransition = false
 
+    private var pendingTarget: List<String>? = null
+    private var reorderJob: Job? = null
+
     private var pendingFrom = -1
     private var pendingTo = -1
     private var moveJob: Job? = null
@@ -231,7 +243,7 @@ class MusicService : MediaSessionService() {
         val audioBandsState = MutableStateFlow(Triple(0f, 0f, 0f)) // bass, mid, treble
         val realBarsEnabledState = MutableStateFlow(false)
         val visualizerActiveState = MutableStateFlow(false)
-        val hasPendingMove get() = instance?.let { it.pendingFrom != -1 } ?: false
+        val hasPendingMove get() = instance?.let { it.pendingFrom != -1 || it.pendingTarget != null } ?: false
 
         var isShuffleOn = false
             private set
@@ -459,20 +471,11 @@ class MusicService : MediaSessionService() {
         }
 
         fun reorderQueueTo(context: Context, targetUris: List<String>) {
-            flushPendingMove()
             if (ShuffleSave.getInstance(context).isShuffled) {
                 ShuffleSave.getInstance(context).setOriginalQueue(targetUris)
                 return
             }
-            val player = playerInstance ?: return
-            targetUris.forEachIndexed { targetIndex, uri ->
-                val currentIndex = (0 until player.mediaItemCount)
-                    .firstOrNull { player.getMediaItemAt(it).localConfiguration?.uri?.toString() == uri }
-                    ?: return@forEachIndexed
-                if (currentIndex != targetIndex) {
-                    player.moveMediaItem(currentIndex, targetIndex)
-                }
-            }
+            instance?.reorderDebounced(targetUris)
         }
 
         fun syncMissingFromPlaylist(context: Context, missing: List<Pair<Int, Song>>) {
@@ -671,6 +674,32 @@ class MusicService : MediaSessionService() {
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
+    private fun queueUris(player: Player) = (0 until player.mediaItemCount)
+        .map { player.getMediaItemAt(it).localConfiguration?.uri?.toString() ?: "" }
+
+    private fun reorderDebounced(target: List<String>) {
+        val player = mediaSession?.player ?: return
+        val current = queueUris(player)
+        val n = minOf(current.size, target.size)
+        val lo = (0 until n).firstOrNull { current[it] != target[it] }
+        if (lo == null) { pendingTarget = null; return }
+        val hi = (n - 1 downTo 0).first { current[it] != target[it] }
+
+        pendingTarget = target
+
+        // Touches the playing item or its neighbours -> apply now
+        if (player.currentMediaItemIndex in (lo - 1)..(hi + 1)) {
+            commitPendingReorder()
+            return
+        }
+
+        reorderJob?.cancel()
+        reorderJob = serviceScope.launch {
+            delay(500.milliseconds)
+            commitPendingReorder()
+        }
+    }
+
     private fun moveItemDebounced(from: Int, to: Int) {
         val player = mediaSession?.player ?: return
         val cur = player.currentMediaItemIndex
@@ -696,6 +725,7 @@ class MusicService : MediaSessionService() {
     }
 
     private fun commitPendingMove() {
+        commitPendingReorder()
         moveJob?.cancel()
         val from = pendingFrom
         val to = pendingTo
@@ -703,6 +733,34 @@ class MusicService : MediaSessionService() {
         pendingTo = -1
         if (from == -1 || from == to) return
         mediaSession?.player?.moveMediaItem(from, to)
+    }
+
+    private fun commitPendingReorder() {
+        reorderJob?.cancel()
+        val target = pendingTarget ?: return
+        pendingTarget = null
+        val player = mediaSession?.player ?: return
+
+        val current = queueUris(player)
+        val n = minOf(current.size, target.size)
+        val lo = (0 until n).firstOrNull { current[it] != target[it] } ?: return
+        val hi = (n - 1 downTo 0).first { current[it] != target[it] }
+
+        val movedForward = target[hi] == current[lo] &&
+                target.subList(lo, hi) == current.subList(lo + 1, hi + 1)
+        val movedBackward = target[lo] == current[hi] &&
+                target.subList(lo + 1, hi + 1) == current.subList(lo, hi)
+
+        when {
+            movedForward -> player.moveMediaItem(lo, hi)
+            movedBackward -> player.moveMediaItem(hi, lo)
+            else -> target.forEachIndexed { targetIndex, uri ->   // fallback: your old loop
+                val idx = (0 until player.mediaItemCount).firstOrNull {
+                    player.getMediaItemAt(it).localConfiguration?.uri?.toString() == uri
+                } ?: return@forEachIndexed
+                if (idx != targetIndex) player.moveMediaItem(idx, targetIndex)
+            }
+        }
     }
 
     private fun hasArt(player: Player, uri: String): Boolean =

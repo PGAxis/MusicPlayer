@@ -2,23 +2,21 @@ package dev.pgaxis.musicaxs.funcs
 
 import android.net.Uri
 import android.os.Bundle
-import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.util.UnstableApi
 import dev.pgaxis.musicaxs.models.OrbitSong
 import dev.pgaxis.musicaxs.models.PodcastEpisode
 import dev.pgaxis.musicaxs.models.PodcastFeed
 import dev.pgaxis.musicaxs.models.QueueItem
 import dev.pgaxis.musicaxs.models.QueueItemSource
 import dev.pgaxis.musicaxs.models.Song
+import dev.pgaxis.musicaxs.orbit.OrbitAudioProtocol
 
 fun String.splitByArtistSeparator(regex: Regex?): List<String> =
     if (regex == null) listOf(trim()).filter { it.isNotEmpty() }
     else split(regex).map { it.trim() }.filter { it.isNotEmpty() }
 
-@OptIn(UnstableApi::class)
 fun Song.toMediaItem(
     source: QueueItemSource = QueueItemSource.LOCAL,
     deviceId: String? = null
@@ -91,10 +89,12 @@ fun MediaItem.toQueueItem(): QueueItem {
 }
 
 fun OrbitSong.placeholderUri(): Uri = Uri.Builder()
-    .scheme("orbitsong")
+    .scheme(OrbitAudioProtocol.SCHEME)
     .authority(ownerDeviceId)
     .appendPath(localSongId.toString())
     .build()
+
+fun OrbitSong.artworkUri(): Uri? = if (hasAlbumArt) placeholderUri() else null
 
 fun OrbitSong.toMediaItem(): MediaItem = MediaItem.Builder()
     .setMediaId(orbitId)
@@ -104,6 +104,7 @@ fun OrbitSong.toMediaItem(): MediaItem = MediaItem.Builder()
             .setTitle(title)
             .setArtist(artist)
             .setDurationMs(durationMs)
+            .setArtworkUri(artworkUri())
             .setExtras(Bundle().apply {
                 putString("source", QueueItemSource.GUEST.name)
                 putString("deviceId", ownerDeviceId)
@@ -116,7 +117,7 @@ fun OrbitSong.toQueueItem(): QueueItem = QueueItem(
     uri = placeholderUri().toString(),
     title = title,
     artist = artist,
-    albumArtUri = null,
+    albumArtUri = artworkUri()?.toString(),
     durationMs = durationMs,
     source = QueueItemSource.GUEST,
     deviceId = ownerDeviceId

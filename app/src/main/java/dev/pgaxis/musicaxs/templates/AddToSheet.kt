@@ -63,7 +63,6 @@ fun AddToSheet(
             val addedToQueueMessage = stringResource(R.string.added_to_queue, song.title)
 
             ListItem(
-                headlineContent = { Text(stringResource(R.string.queue)) },
                 leadingContent = {
                     Icon(painterResource(R.drawable.queue), null, Modifier.size(15.dp))
                 },
@@ -72,16 +71,15 @@ fun AddToSheet(
                     BannerCenter.show(message = addedToQueueMessage)
                     onDismiss()
                 }
-            )
+            ) {
+                Text(stringResource(R.string.queue))
+            }
 
 
             val isFav = favourites.isFavourite(song.uri)
             val addedToFavouritesMessage = stringResource(R.string.added_to_favourites, song.title)
             val removedFromFavouritesMessage = stringResource(R.string.removed_from_favourites, song.title)
             ListItem(
-                headlineContent = {
-                    Text(stringResource(if (isFav) R.string.rm_from_fav else R.string.add_to_fav), color = MaterialTheme.colorScheme.onSecondaryContainer)
-                },
                 leadingContent = {
                     Icon(
                         painterResource(if (isFav) R.drawable.heart_filled else R.drawable.heart_outline),
@@ -94,7 +92,12 @@ fun AddToSheet(
                     BannerCenter.show(message = if (!isFav) addedToFavouritesMessage else removedFromFavouritesMessage)
                     onDismiss()
                 }
-            )
+            ) {
+                Text(
+                    stringResource(if (isFav) R.string.rm_from_fav else R.string.add_to_fav),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
 
             if (playlists.isNotEmpty()) {
                 HorizontalDivider()
@@ -108,7 +111,6 @@ fun AddToSheet(
                 playlists.forEach { playlist ->
                     val addedToPlaylistMessage = stringResource(R.string.added_to_playlist, song.title, playlist.name)
                     ListItem(
-                        headlineContent = { Text(playlist.name, color = MaterialTheme.colorScheme.onSecondaryContainer) },
                         leadingContent = {
                             Image(
                                 painterResource(R.drawable.small_icon_w_bg),
@@ -124,7 +126,9 @@ fun AddToSheet(
                             BannerCenter.show(message = addedToPlaylistMessage)
                             onDismiss()
                         }
-                    )
+                    ) {
+                        Text(playlist.name, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    }
                 }
 
             }

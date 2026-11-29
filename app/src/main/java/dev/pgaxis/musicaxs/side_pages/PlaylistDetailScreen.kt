@@ -115,7 +115,6 @@ fun PlaylistDetailScreen(
             val listState = rememberLazyListState()
             val reorderState = rememberReorderableLazyListState(listState) { from, to ->
                 songs = songs.toMutableList().apply { add(to.index, removeAt(from.index)) }
-                vm.moveSong(playlistId, songs.map { it.song })
                 PlaylistToQueue(context).reorderIfCurrent(playlistId, songs.map { it.song })
             }
 
@@ -350,7 +349,12 @@ fun PlaylistDetailScreen(
                                                                 MusicService.playNormal(context = context, songs = state.songs, playlistId = playlistId, index = index)
                                                             }
                                                         } else null,
-                                                        dragHandleModifier = Modifier.draggableHandle()
+                                                        dragHandleModifier = Modifier.draggableHandle(
+                                                            onDragStopped = {
+                                                                vm.moveSong(playlistId, songs.map { it.song })
+                                                                MusicService.flushPendingMove()
+                                                            }
+                                                        )
                                                     )
                                                 }
 

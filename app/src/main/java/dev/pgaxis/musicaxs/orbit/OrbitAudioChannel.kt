@@ -3,10 +3,11 @@ package dev.pgaxis.musicaxs.orbit
 import android.content.Context
 import android.util.Log
 import dev.pgaxis.musicaxs.repositories.SongRepository
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -23,19 +24,13 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.milliseconds
 
-private data class GetRequestData(
-    val ownerId: String,
-    val songId: Long,
-    val position: Long,
-    val out: DataOutputStream
-)
-
 object OrbitAudioProtocol {
     const val SCHEME = "orbitsong"
     const val PORT = 8989
     const val MAGIC = 0x4F524254
     const val TYPE_GET = 1
     const val TYPE_SERVE = 2
+    const val TYPE_GET_ARTWORK = 3
 
     fun writeGet(out: DataOutputStream, ownerDeviceId: String, localSongId: Long, position: Long) {
         out.writeInt(MAGIC)
@@ -62,7 +57,8 @@ class OrbitAudioChannel(
     }
 
     private val songRepo = SongRepository.getInstance()
-    private val pendingServes = ConcurrentHashMap<String, CompletableDeferred<Socket>>()
+    private val artworkDispatcher = Dispatchers.IO.limitedParallelism(4)
+    private val pendingServes = ConcurrentHashMap<String, Channel<Socket>>()
     private val openSockets: MutableSet<Socket> = Collections.newSetFromMap(ConcurrentHashMap())
 
     private var serverJob: Job? = null
@@ -107,6 +103,7 @@ class OrbitAudioChannel(
                 when (input.readUnsignedByte()) {
                     OrbitAudioProtocol.TYPE_GET -> handleGet(socket, input)
                     OrbitAudioProtocol.TYPE_SERVE -> handedOver = handleServe(socket, input)
+                    OrbitAudioProtocol.TYPE_GET_ARTWORK -> handleGetArtwork(socket, input)
                 }
             }
         } catch (e: IOException) {
@@ -116,8 +113,8 @@ class OrbitAudioChannel(
         }
     }
 
-    private suspend fun handleGet(requester: Socket, input: DataInputStream) {
-        val (ownerId, songId, position, out) = withContext(Dispatchers.IO) {
+    private suspend fun handleGet(requester: Socket, input: DataInputStream) =
+        withContext(Dispatchers.IO) {
             val ownerId = input.readUTF()
             val songId = input.readLong()
             val position = input.readLong()
@@ -125,36 +122,22 @@ class OrbitAudioChannel(
                 BufferedOutputStream(requester.getOutputStream(), BUFFER)
             )
 
-            GetRequestData(ownerId, songId, position, out)
-        }
+            if (ownerId == localDeviceId()) {
+                streamSong(songId, position, out)
+                return@withContext
+            }
 
-        if (ownerId == localDeviceId()) {
-            streamSong(songId, position, out)
-            return
-        }
-
-        val requestId = UUID.randomUUID().toString()
-        val deferred = CompletableDeferred<Socket>()
-        pendingServes[requestId] = deferred
-
-        val ownerSocket = try {
-            if (!sendControl(ownerId, OrbitMessage.StreamRequest(requestId, songId, position))) null
-            else withTimeoutOrNull(SERVE_WAIT_MS.milliseconds) { deferred.await() }
-        } finally {
-            pendingServes.remove(requestId)
-        }
-
-        if (ownerSocket == null) {
-            deferred.cancel()
-            withContext(Dispatchers.IO) {
+            val requestId = UUID.randomUUID().toString()
+            val ownerSocket = requestOwner(
+                ownerId, requestId, OrbitMessage.StreamRequest(requestId, songId, position)
+            )
+            if (ownerSocket == null) {
                 out.writeLong(-1L)
                 out.flush()
+                return@withContext
             }
-            return
-        }
 
-        try {
-            withContext(Dispatchers.IO) {
+            try {
                 val src = ownerSocket.getInputStream()
                 val buf = ByteArray(BUFFER)
                 while (true) {
@@ -163,38 +146,117 @@ class OrbitAudioChannel(
                     out.write(buf, 0, n)
                 }
                 out.flush()
+            } finally {
+                close(ownerSocket)
             }
+        }
+
+    private suspend fun handleGetArtwork(requester: Socket, input: DataInputStream) =
+        withContext(Dispatchers.IO) {
+            val ownerId = input.readUTF()
+            val songId = input.readLong()
+            val artwork = if (ownerId == localDeviceId()) {
+                localArtwork(songId)
+            } else {
+                val requestId = UUID.randomUUID().toString()
+                val ownerSocket = requestOwner(ownerId, requestId, OrbitMessage.ArtworkRequest(requestId, songId))
+                ownerSocket?.let {
+                    try {
+                        OrbitArtwork.read(DataInputStream(it.getInputStream()))
+                    } catch (e: IOException) {
+                        Log.d(TAG, "Artwork relay ended: ${e.message}")
+                        null
+                    } finally {
+                        close(it)
+                    }
+                }
+            }
+            OrbitArtwork.write(DataOutputStream(requester.getOutputStream()), artwork)
+        }
+
+    private suspend fun requestOwner(ownerId: String, requestId: String, message: OrbitMessage): Socket? {
+        val reply = Channel<Socket>(capacity = 1, onUndeliveredElement = ::close)
+        pendingServes[requestId] = reply
+        var ownerSocket: Socket? = null
+        try {
+            if (sendControl(ownerId, message)) {
+                withTimeoutOrNull(SERVE_WAIT_MS.milliseconds) { ownerSocket = reply.receive() }
+            }
+            return ownerSocket
+        } catch (e: CancellationException) {
+            ownerSocket?.let(::close)
+            throw e
         } finally {
-            close(ownerSocket)
+            pendingServes.remove(requestId)
+            reply.cancel()
         }
     }
 
     private fun handleServe(socket: Socket, input: DataInputStream): Boolean {
         val requestId = input.readUTF()
-        val deferred = pendingServes.remove(requestId) ?: return false
-        return deferred.complete(socket)
+        val reply = pendingServes.remove(requestId) ?: return false
+        return reply.trySend(socket).isSuccess
     }
 
     // ---- Owner side ----------------------------------------------------------------------
 
-    fun serveRequest(requestId: String, localSongId: Long, position: Long, hostAddress: String) {
+    fun serveRequest(requestId: String, localSongId: Long, position: Long, hostAddress: String) =
+        serveRequest(requestId, hostAddress) { streamSong(localSongId, position, it) }
+
+    fun serveArtworkRequest(requestId: String, localSongId: Long, hostAddress: String) =
+        serveRequest(requestId, hostAddress) { OrbitArtwork.write(it, localArtwork(localSongId)) }
+
+    private fun serveRequest(
+        requestId: String,
+        hostAddress: String,
+        writePayload: suspend (DataOutputStream) -> Unit
+    ) {
         scope.launch(Dispatchers.IO) {
             val socket = Socket()
+            openSockets.add(socket)
             try {
                 socket.connect(InetSocketAddress(hostAddress, OrbitAudioProtocol.PORT), CONNECT_TIMEOUT_MS)
-                openSockets.add(socket)
                 val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), BUFFER))
                 out.writeInt(OrbitAudioProtocol.MAGIC)
                 out.writeByte(OrbitAudioProtocol.TYPE_SERVE)
                 out.writeUTF(requestId)
                 out.flush()
-                streamSong(localSongId, position, out)
+                writePayload(out)
             } catch (e: IOException) {
-                Log.d(TAG, "Serving $localSongId ended: ${e.message}")
+                Log.d(TAG, "Serving $requestId ended: ${e.message}")
             } finally {
                 close(socket)
             }
         }
+    }
+
+    // Called from a background thread by the image loaders.
+    fun requestArtwork(hostAddress: String, ownerId: String, songId: Long): ByteArray? {
+        val socket = Socket()
+        openSockets.add(socket)
+        return try {
+            socket.connect(InetSocketAddress(hostAddress, OrbitAudioProtocol.PORT), CONNECT_TIMEOUT_MS)
+            socket.soTimeout = IO_TIMEOUT_MS
+            val out = DataOutputStream(socket.getOutputStream())
+            out.writeInt(OrbitAudioProtocol.MAGIC)
+            out.writeByte(OrbitAudioProtocol.TYPE_GET_ARTWORK)
+            out.writeUTF(ownerId)
+            out.writeLong(songId)
+            out.flush()
+            OrbitArtwork.read(DataInputStream(socket.getInputStream()))
+        } catch (e: IOException) {
+            Log.d(TAG, "Artwork request for $songId ended: ${e.message}")
+            null
+        } finally {
+            close(socket)
+        }
+    }
+
+    private suspend fun localArtwork(songId: Long): ByteArray? = withContext(artworkDispatcher) {
+        val song = songRepo.resolveSong(songId) ?: return@withContext null
+        runCatching { OrbitArtwork.encode(context, song) }
+            .onFailure { Log.d(TAG, "Unable to read artwork for $songId", it) }
+            .getOrNull()
     }
 
     // ---- Shared --------------------------------------------------------------------------

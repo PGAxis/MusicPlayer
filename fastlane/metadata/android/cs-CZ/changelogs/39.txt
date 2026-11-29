@@ -1,0 +1,7 @@
+Opravy chyb:
+- Přesouvání skladeb v playlistu je plynulejší, i když fronta kopíruje jeho pořadí
+- Opravena kompatibilita posuvníku přehrávání, položek seznamů a nabídek v nastavení s novou verzí Material 3
+
+Co je nového:
+- Orbit nyní zobrazuje obaly alb sdílených skladeb v seznamu skladeb, ve frontě, v přehrávači i v oznámení o přehrávání
+- Obaly se načítají ze zařízení, které skladbu sdílí

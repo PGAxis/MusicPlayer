@@ -83,6 +83,9 @@ class OrbitSocketManager(private val scope: CoroutineScope) {
         val target = synchronized(connections) {
             connections.firstOrNull { it.identity?.deviceId == deviceId }
         } ?: return false
+        if (message is OrbitMessage.ArtworkRequest &&
+            (target.identity?.protocolVersion ?: 0) < OrbitProtocol.ARTWORK_VERSION
+        ) return false
         return target.outbox.trySend(message).isSuccess
     }
 
@@ -251,7 +254,7 @@ class OrbitSocketManager(private val scope: CoroutineScope) {
                 _incoming.emit(IncomingMessage(from, message))
             }
 
-            is OrbitMessage.StreamRequest -> {
+            is OrbitMessage.StreamRequest, is OrbitMessage.ArtworkRequest -> {
                 val from = connection.identity ?: return
                 _incoming.emit(IncomingMessage(from, message))
             }

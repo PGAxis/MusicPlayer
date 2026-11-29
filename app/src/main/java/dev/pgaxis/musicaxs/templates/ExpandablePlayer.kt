@@ -80,7 +80,6 @@ private fun newQueueState(initial: QueuePanelState, density: Density) =
         decayAnimationSpec = exponentialDecay()
     )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("FrequentlyChangingValue")
 @Composable
 fun ExpandablePlayer(
@@ -450,8 +449,11 @@ fun ExpandablePlayer(
                                 text = if (durationMs > 0) positionMs.toTimestamp() else "-:--",
                                 fontSize = 12.sp, color = MaterialTheme.colorScheme.primary
                             )
+                            val seekSliderState = remember { SliderState() }
+                            seekSliderState.value =
+                                if (durationMs > 0) positionMs / durationMs.toFloat() else 0f
                             Slider(
-                                value = if (durationMs > 0) positionMs / durationMs.toFloat() else 0f,
+                                state = seekSliderState,
                                 onValueChange = { vm.onScrub((it * durationMs).toLong()) },
                                 onValueChangeFinished = { vm.onScrubStop() },
                                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp),

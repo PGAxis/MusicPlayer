@@ -47,12 +47,11 @@ fun MergeIntoSheet(
             HorizontalDivider()
 
             if (candidates.isEmpty()) {
-                ListItem(headlineContent = { Text(stringResource(R.string.mer_sh_no_found)) })
+                ListItem { Text(stringResource(R.string.mer_sh_no_found)) }
             } else {
                 candidates.forEach { target ->
                     val songCount by target.songCount.collectAsStateWithLifecycle()
                     ListItem(
-                        headlineContent = { Text(target.name) },
                         supportingContent = { Text(pluralStringResource(R.plurals.track_count, songCount, songCount)) },
                         leadingContent = {
                             Icon(painterResource(R.drawable.default_playlist), null, Modifier.size(15.dp))
@@ -61,7 +60,9 @@ fun MergeIntoSheet(
                             onMerge(target.id)
                             onDismiss()
                         }
-                    )
+                    ) {
+                        Text(target.name)
+                    }
                 }
             }
         }
