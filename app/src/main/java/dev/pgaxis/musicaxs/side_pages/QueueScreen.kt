@@ -1,5 +1,6 @@
 package dev.pgaxis.musicaxs.side_pages
 
+import androidx.annotation.OptIn
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,11 +24,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.util.UnstableApi
 import dev.pgaxis.musicaxs.R
 import dev.pgaxis.musicaxs.models.QueueItemSource
 import dev.pgaxis.musicaxs.models.Song
 import dev.pgaxis.musicaxs.repositories.SongRepository
-import dev.pgaxis.musicaxs.services.MusicService
 import dev.pgaxis.musicaxs.settings.ShuffleSave
 import dev.pgaxis.musicaxs.templates.AddToSheet
 import dev.pgaxis.musicaxs.templates.BounceMarqueeText
@@ -38,6 +39,7 @@ import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.math.abs
 
+@OptIn(UnstableApi::class)
 @Composable
 fun QueueScreen(
     onBack: () -> Unit,
@@ -47,6 +49,8 @@ fun QueueScreen(
     val listState = rememberLazyListState()
     val context = LocalContext.current
     val currentIndex by vm.currentIndex.collectAsStateWithLifecycle()
+    val currentEntryId by vm.currentEntryId.collectAsStateWithLifecycle()
+    val sharedQueue by vm.sharedQueue.collectAsStateWithLifecycle()
     val lastIndex by vm.lastIndex.collectAsStateWithLifecycle()
     val currentTitle by vm.currentTitle.collectAsStateWithLifecycle()
     val availableOwners by vm.availableOwners.collectAsStateWithLifecycle()
@@ -56,20 +60,26 @@ fun QueueScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var keyedQueueItems by remember {
-        mutableStateOf(vm.queueItems.mapIndexed { i, item -> i.toLong() to item })
+        mutableStateOf(vm.queueItems.mapIndexed { i, item -> i.toString() to item })
     }
 
     val reorderableState = rememberReorderableLazyListState(listState) { from, to ->
-        keyedQueueItems = keyedQueueItems.toMutableList().apply {
-            add(to.index, removeAt(from.index))
+        if (!sharedQueue && from.index in keyedQueueItems.indices && to.index in keyedQueueItems.indices) {
+            keyedQueueItems = keyedQueueItems.toMutableList().apply {
+                add(to.index, removeAt(from.index))
+            }
         }
         vm.onMove(from.index, to.index)
     }
 
+    val displayedItems = if (sharedQueue) {
+        vm.queue.zip(vm.queueItems) { item, row -> item.mediaId to row }
+    } else keyedQueueItems
+
     var userHasScrolled by remember { mutableStateOf(false) }
 
-    LaunchedEffect(vm.queueItems.size, shuffleSave.isShuffled) {
-        keyedQueueItems = vm.queueItems.mapIndexed { i, item -> i.toLong() to item }
+    LaunchedEffect(vm.queueItems.size, shuffleSave.isShuffled, sharedQueue) {
+        keyedQueueItems = vm.queueItems.mapIndexed { i, item -> i.toString() to item }
     }
 
     LaunchedEffect(listState) {
@@ -174,9 +184,10 @@ fun QueueScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
             ) {
-                itemsIndexed(keyedQueueItems, key = { _, keyed -> keyed.first }) { index, keyed ->
+                itemsIndexed(displayedItems, key = { _, keyed -> keyed.first }) { index, keyed ->
                     val item = keyed.second
-                    val unavailable = item.source == QueueItemSource.GUEST && item.deviceId !in availableOwners
+                    val unavailable = vm.isUnavailable(index) ||
+                        (item.source == QueueItemSource.GUEST && item.deviceId !in availableOwners)
                     ReorderableItem(reorderableState, key = keyed.first) { _ ->
                         Column {
                             QueueItemRow(
@@ -187,17 +198,15 @@ fun QueueScreen(
                                         .find { it.uri.toString() == item.uri }
                                     song?.let { selectedSong = it }
                                 },
-                                isPlaying = index == currentIndex,
+                                isPlaying = if (sharedQueue) keyed.first == currentEntryId else index == currentIndex,
                                 onRemoveFrom = { vm.removeAt(index) },
                                 dragHandleModifier = Modifier.draggableHandle(
-                                    onDragStopped = { MusicService.flushPendingMove() }
+                                    onDragStarted = { if (sharedQueue) vm.onDragStarted(keyed.first) },
+                                    onDragStopped = { vm.onDragStopped() }
                                 ),
                                 unavailable = unavailable,
                                 onClick = {
-                                    if (!unavailable) MusicService.playerInstance?.let {
-                                        it.seekTo(index, 0)
-                                        it.play()
-                                    }
+                                    if (!unavailable) vm.playAt(index)
                                 }
                             )
 

@@ -1,5 +1,6 @@
 package dev.pgaxis.musicaxs.side_pages
 
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.util.UnstableApi
 import dev.pgaxis.musicaxs.LocalPlayerBarTotalHeight
 import dev.pgaxis.musicaxs.R
 import dev.pgaxis.musicaxs.models.PodcastEpisode
@@ -26,6 +28,7 @@ import dev.pgaxis.musicaxs.services.MusicService
 import dev.pgaxis.musicaxs.templates.ListDivider
 import dev.pgaxis.musicaxs.templates.SideScreenHeader
 
+@OptIn(UnstableApi::class)
 @Composable
 fun PodcastDetailScreen(
     feedUrl: String,
@@ -113,13 +116,13 @@ fun PodcastDetailScreen(
                         isDownloading = downloading.contains(episode.audioUrl),
                         onClick = {
                             MusicService.playSingularPodcast(
-                                episode.copy(audioUrl = vm.resolvePlaybackUrl(episode.audioUrl)),
+                                episode.copy(playbackUrl = vm.resolvePlaybackUrl(episode.audioUrl)),
                                 currentFeed
                             )
                         },
                         onAddToQueue = {
                             MusicService.addToQueuePodcast(
-                                episode.copy(audioUrl = vm.resolvePlaybackUrl(episode.audioUrl)),
+                                episode.copy(playbackUrl = vm.resolvePlaybackUrl(episode.audioUrl)),
                                 currentFeed
                             )
                         },

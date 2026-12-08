@@ -121,7 +121,7 @@ fun AppNavigation() {
                 )
             }
             composable("album/{albumId}") { backStackEntry ->
-                val albumId = backStackEntry.arguments?.getString("albumId")!!.toLong()
+                val albumId = backStackEntry.arguments?.getString("albumId") ?: return@composable
                 AlbumDetailScreen(
                     albumId = albumId,
                     onBack = { popBack() },

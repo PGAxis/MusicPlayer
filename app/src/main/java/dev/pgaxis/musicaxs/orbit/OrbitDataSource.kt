@@ -17,7 +17,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 
 @UnstableApi
-class OrbitDataSource(private val hostAddress: () -> String?) : BaseDataSource(/* isNetwork = */ true) {
+internal class OrbitDataSource(private val audioAccess: () -> OrbitAudioAccess?) : BaseDataSource(/* isNetwork = */ true) {
 
     private var socket: Socket? = null
     private var input: InputStream? = null
@@ -31,16 +31,16 @@ class OrbitDataSource(private val hostAddress: () -> String?) : BaseDataSource(/
 
         val owner = dataSpec.uri.authority
         val songId = dataSpec.uri.lastPathSegment?.toLongOrNull()
-        val host = hostAddress()
-        if (owner == null || songId == null || host == null) {
+        val access = audioAccess()
+        if (owner == null || songId == null || access == null) {
             throw IOException("Orbit song not reachable: ${dataSpec.uri}")
         }
 
         val s = Socket()
         try {
-            s.connect(InetSocketAddress(host, OrbitAudioProtocol.PORT), 3000)
+            s.connect(InetSocketAddress(access.hostAddress, OrbitAudioProtocol.PORT), 3000)
             s.soTimeout = 15_000
-            OrbitAudioProtocol.writeGet(DataOutputStream(s.getOutputStream()), owner, songId, dataSpec.position)
+            OrbitAudioProtocol.writeGet(DataOutputStream(s.getOutputStream()), access.token, owner, songId, dataSpec.position)
 
             val stream = BufferedInputStream(s.getInputStream(), 64 * 1024)
             val total = DataInputStream(stream).readLong()

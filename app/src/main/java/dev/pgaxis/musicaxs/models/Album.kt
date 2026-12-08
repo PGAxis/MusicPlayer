@@ -2,37 +2,39 @@ package dev.pgaxis.musicaxs.models
 
 import android.net.Uri
 import dev.pgaxis.musicaxs.funcs.splitByArtistSeparator
+import java.util.UUID
 
 data class Album(
-    val id: Long,
+    val id: String,
     val name: String,
     val artist: String?,
     val songCount: Int,
-    val albumArtUri: Uri?
+    val albumArtUri: Uri?,
+    val edition: Int? = null
 )
 
-fun resolveAlbumArtists(
-    albums: List<Album>,
-    songs: List<Song>,
-    separator: Regex?
-): List<Album> {
-    val songsByAlbum = songs.groupBy { it.albumId }
+fun defaultAlbumId(name: String): String = UUID.nameUUIDFromBytes(name.toByteArray(Charsets.UTF_8)).toString()
 
-    return albums.map { album ->
-        val albumSongs = songsByAlbum[album.id] ?: return@map album
-
-        val perSong = albumSongs.map { song ->
+fun deriveAlbums(songs: List<Song>, separator: Regex?): List<Album> =
+    songs.groupBy { it.libraryAlbumId }.map { [id, albumSongs] ->
+        val coverSong = albumSongs.minBy { it.track }
+        val artistNames = albumSongs.map { song ->
             song.artist.splitByArtistSeparator(separator)
-                .map { it.trim() }
                 .filter { it.isNotEmpty() && it != "Unknown" }
         }
-
-        if (perSong.all { it.isEmpty() }) return@map album
-
-        val common = perSong.first().filter { name ->
-            perSong.all { names -> names.any { it.equals(name, ignoreCase = true) } }
+        val common = artistNames.first().filter { name ->
+            artistNames.all { names -> names.any { it.equals(name, ignoreCase = true) } }
         }.distinct()
 
-        album.copy(artist = if (common.isEmpty()) null else common.joinToString(", "))
+        Album(
+            id = id,
+            name = coverSong.album,
+            artist = common.joinToString(", ").ifEmpty { null },
+            songCount = albumSongs.size,
+            albumArtUri = coverSong.uri
+        )
+    }.groupBy { it.name }.flatMap { [name, editions] ->
+        if (editions.size == 1) editions
+        else editions.sortedWith(compareBy({ it.id != defaultAlbumId(name) }, { it.id }))
+            .mapIndexed { index, album -> album.copy(edition = index + 1) }
     }
-}

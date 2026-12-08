@@ -156,6 +156,11 @@
     <string name="song_det_title">Název</string>
     <string name="song_det_artist">Interpret</string>
     <string name="song_det_album">Album</string>
+    <string name="album_edition_artist">%1$s · Album %2$d</string>
+    <string name="song_det_create_album">Vytvořit album „%1$s“</string>
+    <string name="song_det_new_album">Nové album</string>
+    <string name="song_det_default_album">Použít výchozí skupinu alb</string>
+    <string name="song_det_save_failed">Změny skladby se nepodařilo uložit. Zkuste to znovu.</string>
     <string name="song_det_track">Číslo stopy</string>
     <string name="song_det_duration">Délka</string>
     <string name="song_det_file">Typ souboru</string>
@@ -223,4 +228,18 @@
     <string name="orb_err_generic">Něco se při připojování nepovedlo. Zkontrolujte, že máte zapnuté Wi-Fi a polohu, a zkuste to znovu.</string>
     <string name="set_scr_orbit_name">Název zařízení</string>
     <string name="set_scr_orbit_name_desc">Jak se toto zařízení zobrazí ostatním v Orbit poslechu. Ponechte prázdné pro použití výchozího názvu.</string>
+    <string name="set_scr_orbit_queue_mode">Režim fronty při hostování Orbitu</string>
+    <string name="orbit_standalone_queues">Samostatné fronty</string>
+    <string name="orbit_shared_queue">Sdílená fronta</string>
+    <string name="orb_join_request_title">Žádost o připojení k Orbitu</string>
+    <string name="orb_join_request_message">Zařízení %1$s se chce připojit k vaší relaci Orbitu.</string>
+    <string name="orb_accept_join">Přijmout</string>
+    <string name="orb_decline_join">Odmítnout</string>
+    <string name="orb_waiting_for_approval">Čeká se na schválení hostitelem…</string>
+    <string name="orb_join_declined">Hostitel odmítl vaši žádost.</string>
+    <string name="orb_join_blocked">Zkuste to znovu, až hostitel zahájí novou relaci.</string>
+    <string name="orb_join_pending">Zařízení je už připojeno nebo má nevyřízenou žádost.</string>
+    <string name="orb_join_expired">Platnost žádosti o připojení vypršela.</string>
+    <string name="orb_join_update_required">Pro připojení aktualizujte Music.axs na obou zařízeních.</string>
+    <string name="orb_join_retry_in">Zkuste to znovu za %1$d s.</string>
 </resources>

@@ -19,8 +19,8 @@ fun deriveArtists(songs: List<Song>, albums: List<Album>, separator: Regex?): Li
         }
     }
 
-    return artistSongs.map { (name, songList) ->
-        val albumCount = songList.map { it.albumId }
+    return artistSongs.map { [name, songList] ->
+        val albumCount = songList.map { it.libraryAlbumId }
             .distinct()
             .count { albumsById.containsKey(it) }
         Artist(

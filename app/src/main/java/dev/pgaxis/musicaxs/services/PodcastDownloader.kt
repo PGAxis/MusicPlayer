@@ -83,6 +83,15 @@ object PodcastDownloader {
         }
     }
 
+    internal fun originalAudioUrl(context: Context, path: String): String? {
+        val directory = context.getExternalFilesDir(Environment.DIRECTORY_PODCASTS)
+            ?: context.filesDir.resolve("podcasts")
+        val audioFile = File(path)
+        if (audioFile.parentFile != directory || audioFile.extension != "mp3") return null
+        val metadata = directory.resolve("${audioFile.nameWithoutExtension}.meta")
+        return runCatching { JSONObject(metadata.readText()).getString("audioUrl") }.getOrNull()
+    }
+
     internal fun fileFor(context: Context, audioUrl: String): File {
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_PODCASTS)
             ?: context.filesDir.resolve("podcasts")

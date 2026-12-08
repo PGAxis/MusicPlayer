@@ -148,6 +148,11 @@
     <string name="song_det_title">Title</string>
     <string name="song_det_artist">Interpret</string>
     <string name="song_det_album">Album</string>
+    <string name="album_edition_artist">%1$s · Album %2$d</string>
+    <string name="song_det_create_album">Create album “%1$s”</string>
+    <string name="song_det_new_album">New album</string>
+    <string name="song_det_default_album">Use default album group</string>
+    <string name="song_det_save_failed">Couldn’t save the song changes. Try again.</string>
     <string name="song_det_track">Track number</string>
     <string name="song_det_duration">Duration</string>
     <string name="song_det_file">File type</string>
@@ -215,4 +220,18 @@
     <string name="orb_err_generic">Something went wrong while connecting. Make sure Wi-Fi and Location are turned on, then try again.</string>
     <string name="set_scr_orbit_name">Device name</string>
     <string name="set_scr_orbit_name_desc">How this device appears to others in Orbit sessions. Leave empty to use a default name.</string>
+    <string name="set_scr_orbit_queue_mode">Orbit queue mode when hosting</string>
+    <string name="orbit_standalone_queues">Stand-alone queues</string>
+    <string name="orbit_shared_queue">Shared queue</string>
+    <string name="orb_join_request_title">Orbit join request</string>
+    <string name="orb_join_request_message">%1$s wants to join your Orbit session.</string>
+    <string name="orb_accept_join">Accept</string>
+    <string name="orb_decline_join">Decline</string>
+    <string name="orb_waiting_for_approval">Waiting for the host to accept your request…</string>
+    <string name="orb_join_declined">The host declined your request.</string>
+    <string name="orb_join_blocked">You can try again when the host starts a new session.</string>
+    <string name="orb_join_pending">This device already has a connection or a pending request.</string>
+    <string name="orb_join_expired">The join request expired.</string>
+    <string name="orb_join_update_required">Update Music.axs on both devices to join this session.</string>
+    <string name="orb_join_retry_in">Try again in %1$d s.</string>
 </resources>

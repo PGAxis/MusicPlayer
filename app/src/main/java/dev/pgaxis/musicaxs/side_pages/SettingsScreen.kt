@@ -75,6 +75,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.pgaxis.musicaxs.orbit.locksQueueSetting
 import dev.pgaxis.musicaxs.R
 import dev.pgaxis.musicaxs.models.TabType
 import dev.pgaxis.musicaxs.models.labelRes
@@ -268,6 +270,18 @@ fun SettingsScreen(
                     onValueChange = vm::onOrbitDeviceNameChanged,
                     type = SettingsEntryType.TEXT
                 )
+                ListDivider(hasArt = false)
+                val sharedQueue by vm.orbitHostSharedQueue.collectAsStateWithLifecycle()
+                val connectionState by vm.orbitConnectionState.collectAsStateWithLifecycle()
+                SettingsToggleRow(
+                    title = stringResource(R.string.set_scr_orbit_queue_mode),
+                    description = stringResource(
+                        if (sharedQueue) R.string.orbit_shared_queue else R.string.orbit_standalone_queues
+                    ),
+                    checked = sharedQueue,
+                    enabled = !connectionState.locksQueueSetting,
+                    onCheckedChange = vm::onOrbitSharedQueueChanged
+                )
             }
 
 
@@ -372,12 +386,13 @@ fun SettingsToggleRow(
     title: String,
     description: String? = null,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(horizontal = 20.dp, vertical = 8.dp)
     ) {
         Row(
@@ -393,6 +408,7 @@ fun SettingsToggleRow(
             Switch(
                 modifier = Modifier.height(10.dp).scale(0.7f),
                 checked = checked,
+                enabled = enabled,
                 onCheckedChange = onCheckedChange,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = MaterialTheme.colorScheme.background,
@@ -481,7 +497,7 @@ fun SettingsDropdownRow(
                         .widthIn(min = minDropdownWidth)
                         .background(MaterialTheme.colorScheme.secondaryContainer)
                 ) {
-                    options.forEach { (backendValue, displayLabel) ->
+                    options.forEach { [backendValue, displayLabel] ->
                         DropdownMenuItem(
                             text = { Text(displayLabel, color = MaterialTheme.colorScheme.onSecondaryContainer) },
                             onClick = {
@@ -573,11 +589,10 @@ fun SettingsEntryRow(
     val updateValue by rememberUpdatedState(onValueChange)
     LaunchedEffect(fieldState) {
         var lastStoredValue = readValue()
-        snapshotFlow { readValue() to fieldState.text.toString() }.collect { (stored, edited) ->
+        snapshotFlow { readValue() to fieldState.text.toString() }.collect { [stored, edited] ->
             if (stored == lastStoredValue && edited != stored) {
                 updateValue(edited)
             }
-            // Read back the value because the settings setter may normalize the edit.
             lastStoredValue = readValue()
             if (fieldState.text.toString() != lastStoredValue) {
                 fieldState.setTextAndPlaceCursorAtEnd(lastStoredValue)

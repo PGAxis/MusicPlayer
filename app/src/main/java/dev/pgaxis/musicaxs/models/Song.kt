@@ -13,5 +13,6 @@ data class Song(
     val albumArtUri: Uri?,
     val track: Int,
     val dateAdded: Long = 0L,
-    val dateModified: Long = 0L
+    val dateModified: Long = 0L,
+    val libraryAlbumId: String = defaultAlbumId(album)
 )

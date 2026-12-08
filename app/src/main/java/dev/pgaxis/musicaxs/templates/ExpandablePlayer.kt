@@ -3,6 +3,7 @@ package dev.pgaxis.musicaxs.templates
 import android.annotation.SuppressLint
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
@@ -15,13 +16,41 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -42,6 +71,7 @@ import androidx.compose.ui.util.lerp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.util.UnstableApi
 import dev.pgaxis.musicaxs.CurrentSong
 import dev.pgaxis.musicaxs.PlayerBarDefaults
 import dev.pgaxis.musicaxs.R
@@ -81,6 +111,7 @@ private fun newQueueState(initial: QueuePanelState, density: Density) =
     )
 
 @SuppressLint("FrequentlyChangingValue")
+@OptIn(UnstableApi::class)
 @Composable
 fun ExpandablePlayer(
     currentSong: CurrentSong,
@@ -101,6 +132,7 @@ fun ExpandablePlayer(
 
     val isPlaying by MusicService.isPlayingState.collectAsStateWithLifecycle()
     val uiState by vm.uiState.collectAsStateWithLifecycle()
+    val orbitGuest by vm.orbitGuest.collectAsStateWithLifecycle()
     val positionMs by vm.positionMs.collectAsStateWithLifecycle()
     val durationMs by vm.durationMs.collectAsStateWithLifecycle()
     val favourites = remember { FavouritesSave.getInstance(context) }
@@ -225,62 +257,64 @@ fun ExpandablePlayer(
                     .background(animatedBg)
             ) {
                 // --Collapsed bar
-                val barAlpha = (1f - progress * 2f).coerceIn(0f, 1f)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(PlayerBarDefaults.Height)
-                        .alpha(barAlpha)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Spacer(modifier = Modifier.size(44.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = currentSong.title,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            modifier = Modifier.basicMarquee(),
-                            color = txtColor
-                        )
-                        Text(
-                            text = currentSong.artist,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            color = txtColor
-                        )
-                    }
-
+                if (progress < 0.9f) {
+                    val barAlpha = (1f - progress * 2f).coerceIn(0f, 1f)
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(PlayerBarDefaults.Height)
+                            .alpha(barAlpha)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        IconButton(onClick = onPrevious, modifier = Modifier.size(35.dp)) {
-                            Icon(
-                                painter = painterResource(R.drawable.prev),
-                                contentDescription = "Previous",
-                                modifier = Modifier.padding(8.dp),
-                                tint = txtColor
+                        Spacer(modifier = Modifier.size(44.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = currentSong.title,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                modifier = Modifier.basicMarquee(),
+                                color = txtColor
+                            )
+                            Text(
+                                text = currentSong.artist,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                color = txtColor
                             )
                         }
-                        IconButton(onClick = onPlayPause, modifier = Modifier.size(35.dp)) {
-                            Icon(
-                                painter = painterResource(if (isPlaying) R.drawable.pause else R.drawable.play),
-                                contentDescription = "Play/Pause",
-                                modifier = Modifier.padding(8.dp),
-                                tint = txtColor
-                            )
-                        }
-                        IconButton(onClick = onNext, modifier = Modifier.size(35.dp)) {
-                            Icon(
-                                painter = painterResource(R.drawable.next),
-                                contentDescription = "Next",
-                                modifier = Modifier.padding(8.dp),
-                                tint = txtColor
-                            )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = onPrevious, modifier = Modifier.size(35.dp)) {
+                                Icon(
+                                    painter = painterResource(R.drawable.prev),
+                                    contentDescription = "Previous",
+                                    modifier = Modifier.padding(8.dp),
+                                    tint = txtColor
+                                )
+                            }
+                            IconButton(onClick = onPlayPause, modifier = Modifier.size(35.dp)) {
+                                Icon(
+                                    painter = painterResource(if (isPlaying) R.drawable.pause else R.drawable.play),
+                                    contentDescription = "Play/Pause",
+                                    modifier = Modifier.padding(8.dp),
+                                    tint = txtColor
+                                )
+                            }
+                            IconButton(onClick = onNext, modifier = Modifier.size(35.dp)) {
+                                Icon(
+                                    painter = painterResource(R.drawable.next),
+                                    contentDescription = "Next",
+                                    modifier = Modifier.padding(8.dp),
+                                    tint = txtColor
+                                )
+                            }
                         }
                     }
                 }
@@ -386,8 +420,12 @@ fun ExpandablePlayer(
                         Row(modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
-                                onClick = { scope.launch { queuePanelState.animateTo(QueuePanelState.Visible) } },
-                                enabled = queuePanelState.currentValue == QueuePanelState.Hidden,
+                                onClick = { scope.launch { queuePanelState.animateTo(
+                                    when (queuePanelState.currentValue) {
+                                        QueuePanelState.Hidden -> QueuePanelState.Visible
+                                        QueuePanelState.Visible -> QueuePanelState.Hidden
+                                    }
+                                ) } },
                                 shape = RoundedCornerShape(0.dp)
                             ) {
                                 Icon(painterResource(R.drawable.queue), "Queue",
@@ -446,7 +484,7 @@ fun ExpandablePlayer(
                         Row(modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = if (durationMs > 0) positionMs.toTimestamp() else "-:--",
+                                text = if (durationMs > 0 || positionMs > 0) positionMs.toTimestamp() else "-:--",
                                 fontSize = 12.sp, color = MaterialTheme.colorScheme.primary
                             )
                             val seekSliderState = remember { SliderState() }
@@ -454,11 +492,16 @@ fun ExpandablePlayer(
                                 if (durationMs > 0) positionMs / durationMs.toFloat() else 0f
                             Slider(
                                 state = seekSliderState,
+                                enabled = !orbitGuest,
                                 onValueChange = { vm.onScrub((it * durationMs).toLong()) },
                                 onValueChangeFinished = { vm.onScrubStop() },
-                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 8.dp),
                                 thumb = {
-                                    Box(Modifier.size(14.dp).clip(CircleShape)
+                                    Box(Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.primary))
                                 },
                                 track = { sliderState ->
@@ -490,7 +533,7 @@ fun ExpandablePlayer(
                                     modifier = Modifier.size(28.dp))
                             }
                             Spacer(Modifier.weight(1f))
-                            IconButton(onClick = { vm.seekBack10() }) {
+                            IconButton(onClick = { vm.seekBack10() }, enabled = !orbitGuest) {
                                 Icon(painterResource(R.drawable.rewind), "-10s",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(28.dp))
@@ -505,7 +548,7 @@ fun ExpandablePlayer(
                                 )
                             }
                             Spacer(Modifier.weight(1f))
-                            IconButton(onClick = { vm.seekForward10() }) {
+                            IconButton(onClick = { vm.seekForward10() }, enabled = !orbitGuest) {
                                 Icon(painterResource(R.drawable.forward), "+10s",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(28.dp))

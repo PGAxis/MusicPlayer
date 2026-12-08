@@ -1,9 +1,9 @@
 package dev.pgaxis.musicaxs.side_pages
 
 import android.app.Application
-import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.pgaxis.musicaxs.models.Album
 import dev.pgaxis.musicaxs.models.Song
 import dev.pgaxis.musicaxs.repositories.AlbumRepository
 import dev.pgaxis.musicaxs.repositories.ArtistRepository
@@ -36,22 +36,21 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
     fun setIncludeFiltered(value: Boolean) { includeFiltered.value = value }
 
     @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-    val searched = combine(_query.debounce(300.milliseconds), includeFiltered) { q, inc -> q to inc }
-        .mapLatest { (q, inc) ->
+    val searched = combine(_query.debounce(300.milliseconds), includeFiltered, albumRepo.albums, ::Triple)
+        .mapLatest { [q, inc, albums] ->
             if (q.isBlank()) SearchResults()
-            else withContext(Dispatchers.IO) { search(q, inc) }
+            else withContext(Dispatchers.IO) { search(q, inc, albums) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SearchResults())
 
     fun onQueryChange(q: String) { _query.value = q }
 
-    private fun search(query: String, inc: Boolean): SearchResults {
+    private fun search(query: String, inc: Boolean, albums: List<Album>): SearchResults {
         val q = query.trim().lowercase()
         val pool =  if (inc) (songRepo.songs.value + songRepo.filteredSongs.value)
                         .sortedBy { it.title.lowercase() }
                     else songRepo.songs.value
 
-        val allAlbums = albumRepo.albums.value
         val allArtists = artistRepo.artists.value
 
         val matchingSongs = pool.filter { it.title.lowercase().contains(q) }
@@ -60,8 +59,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
             .filter { it.name.lowercase().contains(q) }
             .map { ArtistResult(it.name, it.songCount) }
 
-        val matchingAlbums = allAlbums.filter { it.name.lowercase().contains(q) }
-            .map { AlbumResult(it.name, it.albumArtUri, it.songCount, it.id) }
+        val matchingAlbums = albums.filter { it.name.lowercase().contains(q) }
 
         return SearchResults(
             songs = matchingSongs,
@@ -74,8 +72,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 data class SearchResults(
     val songs: List<Song> = emptyList(),
     val artists: List<ArtistResult> = emptyList(),
-    val albums: List<AlbumResult> = emptyList()
+    val albums: List<Album> = emptyList()
 )
 
 data class ArtistResult(val name: String, val songCount: Int)
-data class AlbumResult(val name: String, val artUri: Uri?, val size: Int, val id: Long)

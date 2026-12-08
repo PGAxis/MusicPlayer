@@ -1,7 +1,7 @@
 package dev.pgaxis.musicaxs.side_pages
 
 import android.content.res.Configuration
-import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
@@ -50,7 +50,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -59,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.util.UnstableApi
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import dev.pgaxis.musicaxs.R
@@ -69,22 +69,22 @@ import dev.pgaxis.musicaxs.templates.AddToSheet
 import dev.pgaxis.musicaxs.templates.ListDivider
 import dev.pgaxis.musicaxs.templates.SideScreenHeader
 import dev.pgaxis.musicaxs.templates.SongRow
+import dev.pgaxis.musicaxs.templates.albumSubtitle
 
 private val ART_FULL_SIZE = 150.dp
 private val ART_TITLE_SPACING = 16.dp
 private val HEADER_VERTICAL_PADDING = 8.dp
 
+@OptIn(UnstableApi::class)
 @Composable
 fun AlbumDetailScreen(
-    albumId: Long,
+    albumId: String,
     onBack: () -> Unit,
     onSeeDetail: (uri: String) -> Unit,
     vm: AlbumDetailViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val album by vm.album.collectAsStateWithLifecycle()
-    val songs by vm.songs.collectAsStateWithLifecycle()
-    val isInitialized by vm.isInitialized.collectAsStateWithLifecycle()
+    val state by vm.state.collectAsStateWithLifecycle()
     var selectedSong by remember { mutableStateOf<Song?>(null) }
     val listState = rememberLazyListState()
 
@@ -140,11 +140,13 @@ fun AlbumDetailScreen(
 
     LaunchedEffect(albumId) { vm.init(albumId) }
 
-    LaunchedEffect(album) {
-        if (album == null && isInitialized) onBack()
+    LaunchedEffect(state) {
+        if (state?.let { it.album == null } == true) onBack()
     }
 
-    val currentAlbum = album ?: return
+    val detail = state ?: return
+    val currentAlbum = detail.album ?: return
+    val songs = detail.songs
 
     Column(
         modifier = Modifier
@@ -185,7 +187,7 @@ fun AlbumDetailScreen(
                     AlbumHeader(
                         song = songs.first(),
                         name = currentAlbum.name,
-                        interpret = currentAlbum.artist ?: stringResource(R.string.various_artists),
+                        interpret = albumSubtitle(currentAlbum),
                         isLandscape = isLandscape,
                         scrollFraction = scrollFraction
                     )
@@ -281,10 +283,6 @@ private fun AlbumHeader(
 @Composable
 private fun AlbumArt(song: Song, size: Dp) {
     val context = LocalContext.current
-    val validAlbumArtUri = song.albumArtUri.takeIf {
-        it != Uri.EMPTY && (it?.lastPathSegment?.toLongOrNull() ?: 0L) > 0L
-    }
-    var useFallbackUri by remember(song.uri) { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -294,7 +292,7 @@ private fun AlbumArt(song: Song, size: Dp) {
     ) {
         AsyncImage(
             model = ImageRequest.Builder(context)
-                .data(if (useFallbackUri) song.uri else validAlbumArtUri)
+                .data(song.uri)
                 .size(150)
                 .transitionFactory(AlwaysCrossfade)
                 .build(),
@@ -305,8 +303,7 @@ private fun AlbumArt(song: Song, size: Dp) {
             modifier = Modifier
                 .size(ART_FULL_SIZE)
                 .clip(RoundedCornerShape(15.dp)),
-            contentScale = ContentScale.Crop,
-            onError = { if (!useFallbackUri) useFallbackUri = true }
+            contentScale = ContentScale.Crop
         )
     }
 }

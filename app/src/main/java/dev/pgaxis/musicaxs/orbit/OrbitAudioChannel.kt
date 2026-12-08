@@ -24,6 +24,8 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.milliseconds
 
+internal data class OrbitAudioAccess(val hostAddress: String, val token: String)
+
 object OrbitAudioProtocol {
     const val SCHEME = "orbitsong"
     const val PORT = 8989
@@ -32,9 +34,10 @@ object OrbitAudioProtocol {
     const val TYPE_SERVE = 2
     const val TYPE_GET_ARTWORK = 3
 
-    fun writeGet(out: DataOutputStream, ownerDeviceId: String, localSongId: Long, position: Long) {
+    fun writeGet(out: DataOutputStream, token: String, ownerDeviceId: String, localSongId: Long, position: Long) {
         out.writeInt(MAGIC)
         out.writeByte(TYPE_GET)
+        out.writeUTF(token)
         out.writeUTF(ownerDeviceId)
         out.writeLong(localSongId)
         out.writeLong(position)
@@ -42,10 +45,11 @@ object OrbitAudioProtocol {
     }
 }
 
-class OrbitAudioChannel(
+internal class OrbitAudioChannel(
     private val context: Context,
     private val scope: CoroutineScope,
     private val localDeviceId: () -> String,
+    private val isApprovedToken: (String) -> Boolean,
     private val sendControl: (deviceId: String, message: OrbitMessage) -> Boolean
 ) {
     private companion object {
@@ -100,7 +104,12 @@ class OrbitAudioChannel(
             withContext(Dispatchers.IO) {
                 val input = DataInputStream(socket.getInputStream())
                 if (input.readInt() != OrbitAudioProtocol.MAGIC) return@withContext
-                when (input.readUnsignedByte()) {
+                val type = input.readUnsignedByte()
+                val token = input.readUTF()
+                if (!(socket.inetAddress.isLoopbackAddress && token.isEmpty()) && !isApprovedToken(token)) {
+                    return@withContext
+                }
+                when (type) {
                     OrbitAudioProtocol.TYPE_GET -> handleGet(socket, input)
                     OrbitAudioProtocol.TYPE_SERVE -> handedOver = handleServe(socket, input)
                     OrbitAudioProtocol.TYPE_GET_ARTWORK -> handleGetArtwork(socket, input)
@@ -175,7 +184,7 @@ class OrbitAudioChannel(
         }
 
     private suspend fun requestOwner(ownerId: String, requestId: String, message: OrbitMessage): Socket? {
-        val reply = Channel<Socket>(capacity = 1, onUndeliveredElement = ::close)
+        val reply = Channel(capacity = 1, onUndeliveredElement = ::close)
         pendingServes[requestId] = reply
         var ownerSocket: Socket? = null
         try {
@@ -200,25 +209,26 @@ class OrbitAudioChannel(
 
     // ---- Owner side ----------------------------------------------------------------------
 
-    fun serveRequest(requestId: String, localSongId: Long, position: Long, hostAddress: String) =
-        serveRequest(requestId, hostAddress) { streamSong(localSongId, position, it) }
+    fun serveRequest(requestId: String, localSongId: Long, position: Long, access: OrbitAudioAccess) =
+        serveRequest(requestId, access) { streamSong(localSongId, position, it) }
 
-    fun serveArtworkRequest(requestId: String, localSongId: Long, hostAddress: String) =
-        serveRequest(requestId, hostAddress) { OrbitArtwork.write(it, localArtwork(localSongId)) }
+    fun serveArtworkRequest(requestId: String, localSongId: Long, access: OrbitAudioAccess) =
+        serveRequest(requestId, access) { OrbitArtwork.write(it, localArtwork(localSongId)) }
 
     private fun serveRequest(
         requestId: String,
-        hostAddress: String,
+        access: OrbitAudioAccess,
         writePayload: suspend (DataOutputStream) -> Unit
     ) {
         scope.launch(Dispatchers.IO) {
             val socket = Socket()
             openSockets.add(socket)
             try {
-                socket.connect(InetSocketAddress(hostAddress, OrbitAudioProtocol.PORT), CONNECT_TIMEOUT_MS)
+                socket.connect(InetSocketAddress(access.hostAddress, OrbitAudioProtocol.PORT), CONNECT_TIMEOUT_MS)
                 val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), BUFFER))
                 out.writeInt(OrbitAudioProtocol.MAGIC)
                 out.writeByte(OrbitAudioProtocol.TYPE_SERVE)
+                out.writeUTF(access.token)
                 out.writeUTF(requestId)
                 out.flush()
                 writePayload(out)
@@ -231,15 +241,16 @@ class OrbitAudioChannel(
     }
 
     // Called from a background thread by the image loaders.
-    fun requestArtwork(hostAddress: String, ownerId: String, songId: Long): ByteArray? {
+    fun requestArtwork(access: OrbitAudioAccess, ownerId: String, songId: Long): ByteArray? {
         val socket = Socket()
         openSockets.add(socket)
         return try {
-            socket.connect(InetSocketAddress(hostAddress, OrbitAudioProtocol.PORT), CONNECT_TIMEOUT_MS)
+            socket.connect(InetSocketAddress(access.hostAddress, OrbitAudioProtocol.PORT), CONNECT_TIMEOUT_MS)
             socket.soTimeout = IO_TIMEOUT_MS
             val out = DataOutputStream(socket.getOutputStream())
             out.writeInt(OrbitAudioProtocol.MAGIC)
             out.writeByte(OrbitAudioProtocol.TYPE_GET_ARTWORK)
+            out.writeUTF(access.token)
             out.writeUTF(ownerId)
             out.writeLong(songId)
             out.flush()

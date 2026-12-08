@@ -47,7 +47,7 @@ fun Song.toQueueItem(source: QueueItemSource = QueueItemSource.LOCAL): QueueItem
 }
 
 fun PodcastEpisode.toMediaItem(feed: PodcastFeed) = MediaItem.Builder()
-    .setUri(audioUrl)
+    .setUri(playbackUrl)
     .setMediaMetadata(
         MediaMetadata.Builder()
             .setTitle(title)
@@ -55,6 +55,7 @@ fun PodcastEpisode.toMediaItem(feed: PodcastFeed) = MediaItem.Builder()
             .setArtworkUri(feed.artUrl?.toUri())
             .setExtras(Bundle().apply {
                 putString("source", QueueItemSource.PODCAST.name)
+                putString("podcastUrl", audioUrl)
             })
             .build()
     )

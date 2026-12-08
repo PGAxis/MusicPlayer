@@ -11,38 +11,34 @@ import dev.pgaxis.musicaxs.settings.SettingsSave
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
+
+data class AlbumDetailState(val album: Album?, val songs: List<Song>)
 
 class AlbumDetailViewModel(application: Application) : AndroidViewModel(application) {
-    private val _albumId = MutableStateFlow<Long?>(null)
+    private val _albumId = MutableStateFlow<String?>(null)
     val settings = SettingsSave.getInstance(getApplication())
+    private val albumRepo = AlbumRepository.getInstance()
 
-    private val _isInitialized = MutableStateFlow(false)
-    val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
-
-    val album: StateFlow<Album?> = combine(
+    val state: StateFlow<AlbumDetailState?> = combine(
         _albumId,
-        AlbumRepository.getInstance().albums
-    ) { id, albums -> albums.find { it.id == id } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    val songs: StateFlow<List<Song>> = combine(
-        _albumId,
+        albumRepo.albums,
+        albumRepo.isLoaded,
         SongRepository.getInstance().songs
-    ) { id, songs ->
-        id ?: return@combine emptyList()
-        songs.filter { it.albumId == id }.sortedBy { it.track }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    ) { id, albums, loaded, songs ->
+        if (id == null || !loaded) return@combine null
+        // Navigation can restore a MediaStore album ID from before library albums were introduced.
+        val legacyId = id.toLongOrNull()
+        val libraryId = if (legacyId == null) id
+            else songs.firstOrNull { it.albumId == legacyId }?.libraryAlbumId
+        AlbumDetailState(
+            album = albums.find { it.id == libraryId },
+            songs = songs.filter { it.libraryAlbumId == libraryId }.sortedBy { it.track }
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    fun init(albumId: Long) {
-        viewModelScope.launch {
-            _albumId.value = albumId
-            album.first { _ -> _albumId.value == albumId }
-            _isInitialized.value = true
-        }
+    fun init(albumId: String) {
+        _albumId.value = albumId
     }
 }

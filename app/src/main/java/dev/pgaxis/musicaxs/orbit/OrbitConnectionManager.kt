@@ -365,12 +365,11 @@ class OrbitConnectionManager(private val context: Context) {
         handler.postDelayed({
             try {
                 manager.requestConnectionInfo(channel) { info: WifiP2pInfo ->
-                    if (info.groupFormed) {
-                        Log.d("Orbit", "Still in a group after leaveSession -- correcting state")
-                        _state.value = OrbitConnectionState.Connected(
-                            isGroupOwner = info.isGroupOwner,
-                            groupOwnerAddress = info.groupOwnerAddress?.hostAddress ?: ""
-                        )
+                    if (info.groupFormed && _state.value is OrbitConnectionState.Idle) {
+                        Log.d("Orbit", "Still in a group after leaveSession -- retrying removal")
+                        try {
+                            manager.removeGroup(channel, null)
+                        } catch (_: SecurityException) { }
                     }
                 }
             } catch (_: SecurityException) { }
@@ -394,7 +393,11 @@ class OrbitConnectionManager(private val context: Context) {
             manager.requestConnectionInfo(channel) { info: WifiP2pInfo ->
                 Log.d("Orbit", "Connection changed: groupFormed=${info.groupFormed}, isGroupOwner=${info.isGroupOwner}, state=${_state.value}")
                 if (info.groupFormed) {
-                    if (_state.value is OrbitConnectionState.Connecting && info.isGroupOwner) {
+                    val state = _state.value
+                    if (state !is OrbitConnectionState.Hosting && state !is OrbitConnectionState.Connecting &&
+                        state !is OrbitConnectionState.Connected
+                    ) return@requestConnectionInfo
+                    if (state is OrbitConnectionState.Connecting && info.isGroupOwner) {
                         Log.d("Orbit", "Joining, but a group we own is reported -- dropping it")
                         awaitHostJob?.cancel()
                         try {

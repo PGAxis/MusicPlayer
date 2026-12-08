@@ -21,3 +21,7 @@ sealed interface OrbitConnectionState {
 }
 
 data class ConnectedPeer(val deviceAddress: String, val deviceName: String)
+
+val OrbitConnectionState.locksQueueSetting: Boolean
+    get() = this is OrbitConnectionState.Connected ||
+        this is OrbitConnectionState.Hosting || this is OrbitConnectionState.Connecting

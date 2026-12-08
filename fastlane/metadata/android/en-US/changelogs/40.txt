@@ -1,0 +1,8 @@
+Bug fixes:
+- Lock-screen skipping, language persistence on older Android, tab padding and expanded player controls
+- Tag edits now report save errors and refresh the library
+
+Additions:
+- Optional Orbit shared queue for synced music and podcasts, with shared controls and reordering, host-only seeking, clock calibration and drift correction
+- Assign songs to existing or new albums, even when names match
+- Open or close the queue with its button

@@ -2,6 +2,7 @@ package dev.pgaxis.musicaxs.tabs
 
 import android.Manifest
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -39,6 +40,8 @@ import dev.pgaxis.musicaxs.orbit.DiscoveredHost
 import dev.pgaxis.musicaxs.orbit.OrbitCaptureActivity
 import dev.pgaxis.musicaxs.orbit.OrbitConnectionState
 import dev.pgaxis.musicaxs.orbit.OrbitFailureReason
+import dev.pgaxis.musicaxs.orbit.OrbitJoinFailure
+import dev.pgaxis.musicaxs.orbit.OrbitJoinStatus
 import dev.pgaxis.musicaxs.orbit.OrbitPeerIdentity
 import dev.pgaxis.musicaxs.orbit.OrbitQrCode
 import dev.pgaxis.musicaxs.orbit.PendingOrbitJoin
@@ -68,7 +71,7 @@ private fun groupSongs(songs: List<OrbitSong>): Pair<List<OrbitSongListItem>, Ma
             }
         }
         .toSortedMap(compareBy { if (it == "#") "\u0000" else it })
-        .forEach { (letter, group) ->
+        .forEach { [letter, group] ->
             letterIndex[letter] = items.size
             items.add(OrbitSongListItem.Header(letter))
             group.forEach { items.add(OrbitSongListItem.Item(it)) }
@@ -94,6 +97,7 @@ fun OrbitScreen(vm: OrbitViewModel = viewModel()) {
     val discoveryTimedOut by vm.discoveryTimedOut.collectAsStateWithLifecycle()
     val orbitPeers by vm.orbitPeers.collectAsStateWithLifecycle()
     val currentSession by vm.currentSession.collectAsStateWithLifecycle()
+    val joinFailure by vm.guestJoinFailure.collectAsStateWithLifecycle()
 
     val discoveryPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
         Manifest.permission.NEARBY_WIFI_DEVICES
@@ -123,6 +127,8 @@ fun OrbitScreen(vm: OrbitViewModel = viewModel()) {
             discoveryTimedOut = discoveryTimedOut,
             orbitPeers = orbitPeers,
             hostDisplayName = currentSession?.hostDeviceName,
+            joinFailure = joinFailure,
+            waitingForApproval = orbitPeers.isEmpty(),
             waitingForSync = waitingForSync,
             qrPayload = { vm.buildJoinQrPayload() },
             onStartSession = { vm.startSession() },
@@ -200,6 +206,8 @@ private fun OrbitStartMenu(
     discoveryTimedOut: Boolean,
     orbitPeers: List<OrbitPeerIdentity>,
     hostDisplayName: String?,
+    joinFailure: OrbitJoinFailure?,
+    waitingForApproval: Boolean,
     waitingForSync: Boolean,
     qrPayload: () -> String,
     onStartSession: () -> Unit,
@@ -269,6 +277,18 @@ private fun OrbitStartMenu(
                         Spacer(Modifier.height(16.dp))
                         Button(onClick = onCancel, shape = CircleShape) {
                             Text(stringResource(R.string.orb_stop_hosting))
+                        }
+                    }
+
+                    joinFailure != null -> JoinFailureMessage(joinFailure)
+
+                    connectionState is OrbitConnectionState.Connected && waitingForApproval -> {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(8.dp))
+                        Text(stringResource(R.string.orb_waiting_for_approval), textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(16.dp))
+                        OutlinedButton(onClick = onCancel, shape = CircleShape) {
+                            Text(stringResource(R.string.cancel))
                         }
                     }
 
@@ -364,6 +384,34 @@ private fun OrbitStartMenu(
         if (showButtons) {
             StartJoinButtons(onStartSession, onDiscoverSessions, onScanQr)
         }
+    }
+}
+
+@Composable
+private fun JoinFailureMessage(failure: OrbitJoinFailure) {
+    val message = when (failure.status) {
+        OrbitJoinStatus.DECLINED, OrbitJoinStatus.COOLDOWN -> R.string.orb_join_declined
+        OrbitJoinStatus.BLOCKED -> R.string.orb_join_blocked
+        OrbitJoinStatus.PENDING -> R.string.orb_join_pending
+        OrbitJoinStatus.EXPIRED -> R.string.orb_join_expired
+        OrbitJoinStatus.UPDATE_REQUIRED -> R.string.orb_join_update_required
+        OrbitJoinStatus.CONNECTION_LOST -> R.string.orb_err_connection_lost
+        OrbitJoinStatus.ACCEPTED -> return
+    }
+    Text(stringResource(message), textAlign = TextAlign.Center)
+
+    var retrySeconds by remember(failure) { mutableLongStateOf(0) }
+    LaunchedEffect(failure) {
+        while (true) {
+            val remaining = failure.retryAtMs - SystemClock.elapsedRealtime()
+            retrySeconds = (remaining.coerceAtLeast(0L) + 999) / 1000
+            if (retrySeconds == 0L) break
+            delay((remaining - (retrySeconds - 1) * 1000).coerceAtLeast(1L).milliseconds)
+        }
+    }
+    if (retrySeconds > 0) {
+        Spacer(Modifier.height(8.dp))
+        Text(stringResource(R.string.orb_join_retry_in, retrySeconds), textAlign = TextAlign.Center)
     }
 }
 
@@ -511,7 +559,7 @@ private fun OrbitSongList(songs: List<OrbitSong>) {
         return
     }
 
-    val (listItems, letterIndex) = remember(songs) { groupSongs(songs) }
+    val [listItems, letterIndex] = remember(songs) { groupSongs(songs) }
     val letters = remember(letterIndex) { letterIndex.keys.toList() }
 
     val listState = rememberLazyListState()

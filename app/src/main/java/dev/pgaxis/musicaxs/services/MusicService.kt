@@ -24,6 +24,7 @@ import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingSimpleBasePlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -58,6 +59,10 @@ import dev.pgaxis.musicaxs.orbit.OrbitArtwork
 import dev.pgaxis.musicaxs.orbit.OrbitAudioProtocol
 import dev.pgaxis.musicaxs.orbit.OrbitDataSource
 import dev.pgaxis.musicaxs.orbit.OrbitRoutingDataSource
+import dev.pgaxis.musicaxs.orbit.OrbitMessage
+import dev.pgaxis.musicaxs.orbit.OrbitQueueAction
+import dev.pgaxis.musicaxs.orbit.OrbitQueueMove
+import dev.pgaxis.musicaxs.orbit.OrbitSession
 import dev.pgaxis.musicaxs.repositories.OrbitRepository
 import dev.pgaxis.musicaxs.repositories.SongRepository
 import dev.pgaxis.musicaxs.settings.FavouritesSave
@@ -82,7 +87,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 enum class QueueSource { PLAYLIST, MANUAL }
 
-private fun MediaItem.itemSource(): QueueItemSource =
+internal fun MediaItem.itemSource(): QueueItemSource =
     mediaMetadata.extras?.getString("source")
         ?.let { runCatching { QueueItemSource.valueOf(it) }.getOrNull() }
         ?: QueueItemSource.LOCAL
@@ -92,6 +97,10 @@ private fun MediaItem.isGuest() = itemSource() == QueueItemSource.GUEST
 private fun MediaItem.isUnavailableGuest(): Boolean {
     if (!isGuest()) return false
     val owner = mediaMetadata.extras?.getString("deviceId") ?: return true
+    val orbit = OrbitService.peekInstance()
+    if (orbit?.currentSession?.value?.let { it.sharedQueue && it.isHost } == true) {
+        return orbit.orbitPeers.value.none { it.deviceId == owner }
+    }
     return owner !in OrbitRepository.getInstance().loadedOwners.value
 }
 
@@ -195,9 +204,16 @@ private fun Bitmap.compressToMaxBytes(maxBytes: Int, format: Bitmap.CompressForm
     return best
 }
 
+@UnstableApi
 class MusicService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var playbackPlayer: ExoPlayer? = null
+
+    @OptIn(UnstableApi::class)
+    private lateinit var sessionPlayer: MusicSessionPlayer
+    @OptIn(UnstableApi::class)
+    private lateinit var sharedQueue: OrbitSharedQueue
 
     // -- Queue state
     private var currentSource: QueueSource = QueueSource.MANUAL
@@ -229,10 +245,7 @@ class MusicService : MediaSessionService() {
 
         val COMMAND_SHUFFLE = SessionCommand("ACTION_SHUFFLE", Bundle.EMPTY)
         val COMMAND_LIKE = SessionCommand("ACTION_LIKE", Bundle.EMPTY)
-        val COMMAND_PLAY = SessionCommand("ACTION_PLAY", Bundle.EMPTY)
-        val COMMAND_PREVIOUS = SessionCommand("ACTION_PREVIOUS", Bundle.EMPTY)
-        val COMMAND_NEXT = SessionCommand("ACTION_NEXT", Bundle.EMPTY)
-        val currentUri: Uri? get() = instance?.mediaSession?.player?.currentMediaItem?.localConfiguration?.uri
+        val currentUri: Uri? get() = instance?.playbackPlayer?.currentMediaItem?.localConfiguration?.uri
         val currentUriState = MutableStateFlow<Uri?>(null)
         val queueState = MutableStateFlow<List<MediaItem>>(emptyList())
         val queueSourceState = MutableStateFlow(QueueSource.MANUAL)
@@ -240,9 +253,14 @@ class MusicService : MediaSessionService() {
         val playlistRenamedState = MutableStateFlow(false)
         val isPlayingState = MutableStateFlow(false)
         val currentIndexState = MutableStateFlow(-1)
+        val currentQueueEntryIdState = MutableStateFlow<String?>(null)
         val audioBandsState = MutableStateFlow(Triple(0f, 0f, 0f)) // bass, mid, treble
         val realBarsEnabledState = MutableStateFlow(false)
         val visualizerActiveState = MutableStateFlow(false)
+        val orbitSharedQueueState = MutableStateFlow(false)
+        val orbitGuestState = MutableStateFlow(false)
+        val orbitGuestPausedPositionState = MutableStateFlow<Long?>(null)
+        val repeatModeState = MutableStateFlow(Player.REPEAT_MODE_ALL)
         val hasPendingMove get() = instance?.let { it.pendingFrom != -1 || it.pendingTarget != null } ?: false
 
         var isShuffleOn = false
@@ -252,17 +270,60 @@ class MusicService : MediaSessionService() {
 
         // -- Public queue API
 
-        val playerInstance get() = instance?.mediaSession?.player
+        val playerInstance get() = instance?.playbackPlayer
 
         val isShuffled get() = instance?.let { ShuffleSave.getInstance(it).isShuffled } ?: false
+
+        internal fun onOrbitSessionChanged(session: OrbitSession?) {
+            instance?.setOrbitSession(session)
+        }
+
+        @OptIn(UnstableApi::class)
+        internal fun sendOrbitQueue(to: String) {
+            instance?.sharedQueue?.sendState(to)
+        }
+
+        @OptIn(UnstableApi::class)
+        internal fun receiveOrbitQueue(message: OrbitMessage, receivedAtElapsedMs: Long) {
+            instance?.sharedQueue?.receive(message, receivedAtElapsedMs)
+        }
+
+        @OptIn(UnstableApi::class)
+        internal fun receiveOrbitEdit(message: OrbitMessage.QueueEdit) {
+            instance?.sharedQueue?.applyEdit(message, fromGuest = true)
+        }
+
+        private fun submitQueueEdit(action: OrbitQueueAction, id: String? = null, value: Int = 0): Boolean {
+            return instance?.editSharedQueue(OrbitMessage.QueueEdit(action, id = id, value = value)) == true
+        }
+
+        internal fun moveSharedQueueItem(move: OrbitQueueMove) {
+            instance?.editSharedQueue(OrbitMessage.QueueEdit(
+                OrbitQueueAction.MOVE, move.id, move.beforeId, move.afterId,
+                value = if (move.preferAfter) 1 else 0
+            ))
+        }
+
+        internal fun removeQueueEntry(id: String) {
+            submitQueueEdit(OrbitQueueAction.REMOVE, id)
+        }
+
+        fun playQueueItem(index: Int, id: String) {
+            if (submitQueueEdit(OrbitQueueAction.SELECT, id)) return
+            val player = playerInstance ?: return
+            if (index !in 0 until player.mediaItemCount) return
+            player.seekTo(index, 0)
+            player.play()
+        }
 
         fun changePlaylistRenamedState(state: Boolean) {
             playlistRenamedState.value = state
         }
 
         fun toggleShuffle(context: Context) {
+            if (submitQueueEdit(OrbitQueueAction.SHUFFLE)) return
             val save = ShuffleSave.getInstance(context)
-            val player = instance?.mediaSession?.player ?: return
+            val player = instance?.playbackPlayer ?: return
 
             if (!save.isShuffled) {
                 val currentUris = (0 until player.mediaItemCount)
@@ -291,23 +352,26 @@ class MusicService : MediaSessionService() {
             realBarsEnabledState.value = enabled
             val inst = instance ?: return
             if (enabled) {
-                inst.mediaSession?.player?.let { inst.attachVisualizer(it.audioSessionId) }
+                inst.playbackPlayer?.let { inst.attachVisualizer(it.audioSessionId) }
             } else {
                 inst.releaseVisualizer()
             }
         }
 
         fun seekTo(positionMs: Long) {
-            instance?.mediaSession?.player?.seekTo(positionMs)
+            if (orbitGuestState.value) return
+            instance?.playbackPlayer?.seekTo(positionMs)
         }
 
         fun setRepeatMode(repeatMode: Int) {
-            instance?.mediaSession?.player?.repeatMode = repeatMode
+            if (submitQueueEdit(OrbitQueueAction.REPEAT, value = repeatMode)) return
+            instance?.playbackPlayer?.repeatMode = repeatMode
             instance?.setRepeatInternal(repeatMode)
         }
 
         fun seekBy(offsetMs: Long) {
-            instance?.mediaSession?.player?.let {
+            if (orbitGuestState.value) return
+            instance?.playbackPlayer?.let {
                 val newPosition = it.currentPosition + offsetMs
                 when {
                     newPosition < 0L -> it.seekTo(0L)
@@ -367,6 +431,7 @@ class MusicService : MediaSessionService() {
         }
 
         fun addToQueue(context: Context, song: Song, applyShuffleRandomness: Boolean = false, resetPlaylist: Boolean = true) {
+            if (instance?.addSharedItems(listOf(song.toMediaItem())) == true) return
             val save = ShuffleSave.getInstance(context)
             if (save.isShuffled) save.addToOriginal(song.uri.toString())
 
@@ -380,6 +445,7 @@ class MusicService : MediaSessionService() {
 
         fun addToQueue(context: Context, song: OrbitSong) {
             val inst = instance ?: return
+            if (inst.addSharedItems(listOf(song.toMediaItem()))) return
             val save = ShuffleSave.getInstance(context)
             if (save.isShuffled) save.addToOriginal(song.placeholderUri().toString())
             inst.addItemToQueue(song.toMediaItem(), applyShuffleRandomness = false, resetPlaylist = true)
@@ -404,14 +470,16 @@ class MusicService : MediaSessionService() {
         }
 
         fun moveQueueItem(from: Int, to: Int) {
+            if (orbitSharedQueueState.value) return
             instance?.moveItemDebounced(from, to)
         }
 
         fun removeFromQueue(context: Context, index: Int) {
             flushPendingMove()
             val settings = SettingsSave.getInstance(context)
-            val player = instance?.mediaSession?.player ?: return
-            if (index >= player.mediaItemCount) return
+            val player = instance?.playbackPlayer ?: return
+            if (index !in 0 until player.mediaItemCount) return
+            if (submitQueueEdit(OrbitQueueAction.REMOVE, player.getMediaItemAt(index).mediaId)) return
             val uri = player.getMediaItemAt(index).localConfiguration?.uri?.toString()
             if (uri != null) {
                 if (ShuffleSave.getInstance(instance!!).isShuffled) ShuffleSave.getInstance(instance!!).removeFromOriginal(uri)
@@ -421,7 +489,7 @@ class MusicService : MediaSessionService() {
         }
 
         fun removeFromQueue(context: Context, uri: String) {
-            val player = instance?.mediaSession?.player ?: return
+            val player = instance?.playbackPlayer ?: return
             val index = (0 until player.mediaItemCount)
                 .firstOrNull { player.getMediaItemAt(it).localConfiguration?.uri?.toString() == uri }
                 ?: return
@@ -429,7 +497,7 @@ class MusicService : MediaSessionService() {
         }
 
         fun removeAllFromQueue(context: Context, uri: String) {
-            val player = instance?.mediaSession?.player ?: return
+            val player = instance?.playbackPlayer ?: return
             (0 until player.mediaItemCount)
                 .filter { player.getMediaItemAt(it).localConfiguration?.uri?.toString() == uri }
                 .reversed()
@@ -438,7 +506,7 @@ class MusicService : MediaSessionService() {
 
         private fun applyQueueReorder(targetUris: List<String>? = null) {
             flushPendingMove()
-            val player = instance?.mediaSession?.player ?: return
+            val player = instance?.playbackPlayer ?: return
             val currentItem = player.currentMediaItem ?: return
             val currentUri = currentItem.localConfiguration?.uri?.toString() ?: return
             val currentIndex = player.currentMediaItemIndex
@@ -471,6 +539,7 @@ class MusicService : MediaSessionService() {
         }
 
         fun reorderQueueTo(context: Context, targetUris: List<String>) {
+            if (orbitSharedQueueState.value) return
             if (ShuffleSave.getInstance(context).isShuffled) {
                 ShuffleSave.getInstance(context).setOriginalQueue(targetUris)
                 return
@@ -479,13 +548,14 @@ class MusicService : MediaSessionService() {
         }
 
         fun syncMissingFromPlaylist(context: Context, missing: List<Pair<Int, Song>>) {
+            if (orbitSharedQueueState.value) return
             flushPendingMove()
             val player = playerInstance ?: return
             val save = ShuffleSave.getInstance(context)
             val settings = SettingsSave.getInstance(context)
 
             if (save.isShuffled) {
-                for ((_, song) in missing) {
+                for ([_, song] in missing) {
                     save.addToOriginal(song.uri.toString())
                     val insertIndex = if (player.mediaItemCount > 0)
                         (0 until player.mediaItemCount).random()
@@ -494,8 +564,8 @@ class MusicService : MediaSessionService() {
                     if (insertIndex <= settings.lastQueueIndex) settings.lastQueueIndex++
                 }
             } else {
-                for ((insertedSoFar, pair) in missing.withIndex()) {
-                    val (playlistIndex, song) = pair
+                for ([insertedSoFar, pair] in missing.withIndex()) {
+                    val [playlistIndex, song] = pair
                     val insertAt = (playlistIndex + insertedSoFar).coerceIn(0, player.mediaItemCount)
                     player.addMediaItem(insertAt, song.toMediaItem())
                     if (insertAt <= settings.lastQueueIndex) settings.lastQueueIndex++
@@ -530,7 +600,7 @@ class MusicService : MediaSessionService() {
 
         fun like(favourites: FavouritesSave, updateNotification: Boolean = true) {
             val inst = instance ?: return
-            val player = instance?.mediaSession?.player
+            val player = instance?.playbackPlayer
             val currentItem = player?.currentMediaItem ?: return
 
             val source = currentItem.mediaMetadata.extras
@@ -548,7 +618,9 @@ class MusicService : MediaSessionService() {
         }
 
         fun previous() {
-            val player = instance?.mediaSession?.player ?: return
+            if (submitQueueEdit(OrbitQueueAction.PREVIOUS)) return
+            val player = instance?.playbackPlayer ?: return
+            if (player.mediaItemCount == 0) return
             val isFirst = player.currentMediaItemIndex == 0
 
             if (player.currentPosition > 3000) player.seekTo(0)
@@ -557,12 +629,18 @@ class MusicService : MediaSessionService() {
         }
 
         fun next() {
-            val player = instance?.mediaSession?.player ?: return
+            if (submitQueueEdit(OrbitQueueAction.NEXT)) return
+            val player = instance?.playbackPlayer ?: return
+            if (player.mediaItemCount == 0) return
             val isLast = player.currentMediaItemIndex == player.mediaItemCount - 1
 
             if (player.repeatMode != Player.REPEAT_MODE_ALL && isLast) player.seekTo(0, 0)
             else player.seekToNextMediaItem()
         }
+
+        fun cycleSharedRepeatMode(): Boolean = submitQueueEdit(OrbitQueueAction.CYCLE_REPEAT)
+
+        fun togglePlayback(): Boolean = submitQueueEdit(OrbitQueueAction.PLAYING, value = -1)
 
         fun flushPendingMove() { instance?.commitPendingMove() }
 
@@ -578,6 +656,47 @@ class MusicService : MediaSessionService() {
     }
 
     // -- Private helpers
+
+    @OptIn(UnstableApi::class)
+    private fun setOrbitSession(session: OrbitSession?) {
+        val inSharedQueue = session?.sharedQueue == true
+        val guest = inSharedQueue && !session.isHost
+        if (inSharedQueue != orbitSharedQueueState.value) {
+            commitPendingMove()
+            if (guest) {
+                timelineSaveJob?.cancel()
+                playCountJob?.cancel()
+            } else if (inSharedQueue) {
+                currentSource = QueueSource.MANUAL
+                queueSourceState.value = currentSource
+                settings.queueSource = currentSource
+                settings.lastPlaylistId = -1L
+                playlistIdState.value = -1L
+                shuffleSave.updateShuffled(false)
+            }
+        }
+        orbitSharedQueueState.value = inSharedQueue
+        orbitGuestState.value = guest
+        sharedQueue.setSession(session)
+        sessionPlayer.refreshCommands()
+        mediaSession?.let { updateNotificationButtons(it) }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun addSharedItems(
+        items: List<MediaItem>, playIndex: Int? = null, startPositionMs: Long = 0L
+    ): Boolean {
+        if (!orbitSharedQueueState.value) return false
+        sharedQueue.add(items, playIndex, startPositionMs)
+        return true
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun editSharedQueue(edit: OrbitMessage.QueueEdit): Boolean {
+        if (!orbitSharedQueueState.value) return false
+        sharedQueue.submit(edit)
+        return true
+    }
 
     private fun setRepeatInternal(repeatMode: Int) {
         settings.repeatMode = repeatMode
@@ -678,7 +797,7 @@ class MusicService : MediaSessionService() {
         .map { player.getMediaItemAt(it).localConfiguration?.uri?.toString() ?: "" }
 
     private fun reorderDebounced(target: List<String>) {
-        val player = mediaSession?.player ?: return
+        val player = playbackPlayer ?: return
         val current = queueUris(player)
         val n = minOf(current.size, target.size)
         val lo = (0 until n).firstOrNull { current[it] != target[it] }
@@ -687,7 +806,7 @@ class MusicService : MediaSessionService() {
 
         pendingTarget = target
 
-        // Touches the playing item or its neighbours -> apply now
+        // Touches the playing item or its neighbors -> apply now
         if (player.currentMediaItemIndex in (lo - 1)..(hi + 1)) {
             commitPendingReorder()
             return
@@ -701,7 +820,7 @@ class MusicService : MediaSessionService() {
     }
 
     private fun moveItemDebounced(from: Int, to: Int) {
-        val player = mediaSession?.player ?: return
+        val player = playbackPlayer ?: return
         val cur = player.currentMediaItemIndex
 
         // Different item than the one being dragged -> commit the previous move
@@ -732,14 +851,14 @@ class MusicService : MediaSessionService() {
         pendingFrom = -1
         pendingTo = -1
         if (from == -1 || from == to) return
-        mediaSession?.player?.moveMediaItem(from, to)
+        playbackPlayer?.moveMediaItem(from, to)
     }
 
     private fun commitPendingReorder() {
         reorderJob?.cancel()
         val target = pendingTarget ?: return
         pendingTarget = null
-        val player = mediaSession?.player ?: return
+        val player = playbackPlayer ?: return
 
         val current = queueUris(player)
         val n = minOf(current.size, target.size)
@@ -780,7 +899,7 @@ class MusicService : MediaSessionService() {
         artUris.remove(uri)   // replay -> move to end
         artUris.add(uri)
 
-        val player = mediaSession?.player ?: return
+        val player = playbackPlayer ?: return
 
         var total = 0
         for (i in 0 until player.mediaItemCount) {
@@ -829,7 +948,8 @@ class MusicService : MediaSessionService() {
     // -- Internal queue operations
 
     private fun removeGuestItems() {
-        val player = mediaSession?.player ?: return
+        val player = playbackPlayer ?: return
+        if (orbitGuestState.value) return
         for (i in player.mediaItemCount - 1 downTo 0) {
             if (player.getMediaItemAt(i).isGuest()) removeFromQueue(this, i)
         }
@@ -851,7 +971,8 @@ class MusicService : MediaSessionService() {
         playItemSingular(song.toMediaItem(), startPositionMs)
 
     private fun playItemSingular(item: MediaItem, startPositionMs: Long = 0L) {
-        val player = mediaSession?.player ?: return
+        if (orbitSharedQueueState.value && addSharedItems(listOf(item), 0, startPositionMs)) return
+        val player = playbackPlayer ?: return
 
         when (currentSource) {
             QueueSource.PLAYLIST -> {
@@ -875,7 +996,8 @@ class MusicService : MediaSessionService() {
     }
 
     private fun playNormalInternal(songs: List<Song>, playlistId: Long = -1L, index: Int = 0) {
-        val player = mediaSession?.player ?: return
+        if (orbitSharedQueueState.value && addSharedItems(songs.map { it.toMediaItem() }, index)) return
+        val player = playbackPlayer ?: return
         settings.lastPlaylistId = playlistId
         playlistIdState.value = playlistId
         currentSource = QueueSource.PLAYLIST
@@ -893,7 +1015,8 @@ class MusicService : MediaSessionService() {
     }
 
     private fun playShuffledInternal(songs: List<Song>, playlistId: Long = -1L) {
-        val player = mediaSession?.player ?: return
+        if (orbitSharedQueueState.value && addSharedItems(songs.shuffled().map { it.toMediaItem() }, 0)) return
+        val player = playbackPlayer ?: return
         settings.lastPlaylistId = playlistId
         playlistIdState.value = playlistId
         currentSource = QueueSource.PLAYLIST
@@ -919,7 +1042,7 @@ class MusicService : MediaSessionService() {
 
     private fun addItemToQueue(item: MediaItem, applyShuffleRandomness: Boolean, resetPlaylist: Boolean) {
         flushPendingMove()
-        val player = mediaSession?.player ?: return
+        val player = playbackPlayer ?: return
         val insertIndex = if (applyShuffleRandomness && player.mediaItemCount > 0)
             (0 until player.mediaItemCount).random()
         else
@@ -940,7 +1063,8 @@ class MusicService : MediaSessionService() {
     }
 
     private fun playSingularPodcastInternal(episode: PodcastEpisode, feed: PodcastFeed) {
-        val player = mediaSession?.player ?: return
+        if (orbitSharedQueueState.value && addSharedItems(listOf(episode.toMediaItem(feed)), 0)) return
+        val player = playbackPlayer ?: return
         when (currentSource) {
             QueueSource.PLAYLIST -> {
                 settings.lastPlaylistId = -1L
@@ -962,7 +1086,8 @@ class MusicService : MediaSessionService() {
     }
 
     private fun replaceQueuePodcastInternal(episodes: List<PodcastEpisode>, feed: PodcastFeed) {
-        val player = mediaSession?.player ?: return
+        if (orbitSharedQueueState.value && addSharedItems(episodes.map { it.toMediaItem(feed) }, 0)) return
+        val player = playbackPlayer ?: return
         settings.lastPlaylistId = 4L
         playlistIdState.value = 4L
         currentSource = QueueSource.PLAYLIST
@@ -979,7 +1104,8 @@ class MusicService : MediaSessionService() {
     }
 
     private fun playShuffledPodcastInternal(episodes: List<PodcastEpisode>, feed: PodcastFeed) {
-        val player = mediaSession?.player ?: return
+        if (orbitSharedQueueState.value && addSharedItems(episodes.shuffled().map { it.toMediaItem(feed) }, 0)) return
+        val player = playbackPlayer ?: return
         settings.lastPlaylistId = 4L
         playlistIdState.value = 4L
         currentSource = QueueSource.PLAYLIST
@@ -1001,7 +1127,8 @@ class MusicService : MediaSessionService() {
     }
 
     private fun addToQueuePodcastInternal(episode: PodcastEpisode, feed: PodcastFeed) {
-        val player = mediaSession?.player ?: return
+        if (orbitSharedQueueState.value && addSharedItems(listOf(episode.toMediaItem(feed)))) return
+        val player = playbackPlayer ?: return
         player.addMediaItem(player.mediaItemCount, episode.toMediaItem(feed))
 
         if (currentSource == QueueSource.PLAYLIST) {
@@ -1020,7 +1147,7 @@ class MusicService : MediaSessionService() {
         titles: List<String>,
         artists: List<String>
     ) {
-        val player = mediaSession?.player ?: return
+        val player = playbackPlayer ?: return
         val items = uris.mapIndexed { i, uri ->
             val song by lazy { songRepo.resolveSong(uri.toUri()) ?: songRepo.resolveSong(this, uri.toUri()) }
             MediaItem.Builder()
@@ -1045,6 +1172,66 @@ class MusicService : MediaSessionService() {
         player.play()
     }
 
+    @UnstableApi
+    private inner class MusicSessionPlayer(player: Player) : ForwardingSimpleBasePlayer(player) {
+        fun refreshCommands() = invalidateState()
+
+        override fun getState(): State {
+            val state = super.getState()
+            val commands = state.availableCommands.buildUpon()
+            val shared = orbitSharedQueueState.value
+            // Musicaxs can wrap at either end of the queue, even with repeat disabled.
+            val mediaItemCount = player.mediaItemCount
+            if (mediaItemCount > (if (shared) 1 else 0)) {
+                commands.add(COMMAND_SEEK_TO_PREVIOUS).add(COMMAND_SEEK_TO_NEXT)
+            }
+            if (shared) {
+                commands.remove(COMMAND_CHANGE_MEDIA_ITEMS)
+                    .remove(COMMAND_SET_MEDIA_ITEM)
+                    .remove(COMMAND_SET_SHUFFLE_MODE)
+                    .remove(COMMAND_SET_SPEED_AND_PITCH)
+            }
+            if (orbitGuestState.value) {
+                commands.remove(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                    .remove(COMMAND_SEEK_TO_DEFAULT_POSITION)
+                    .remove(COMMAND_SEEK_TO_MEDIA_ITEM)
+                    .remove(COMMAND_SEEK_BACK)
+                    .remove(COMMAND_SEEK_FORWARD)
+                    .remove(COMMAND_STOP)
+            }
+            return state.buildUpon().setAvailableCommands(commands.build()).build()
+        }
+
+        override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+            if (submitQueueEdit(OrbitQueueAction.PLAYING, value = if (playWhenReady) 1 else 0)) {
+                return Futures.immediateVoidFuture()
+            }
+            return super.handleSetPlayWhenReady(playWhenReady)
+        }
+
+        override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
+            if (submitQueueEdit(OrbitQueueAction.REPEAT, value = repeatMode)) {
+                return Futures.immediateVoidFuture()
+            }
+            return super.handleSetRepeatMode(repeatMode)
+        }
+
+        override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+            when (seekCommand) {
+                COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> {
+                    next()
+                    return Futures.immediateVoidFuture()
+                }
+                COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> {
+                    previous()
+                    return Futures.immediateVoidFuture()
+                }
+            }
+            if (orbitGuestState.value) return Futures.immediateVoidFuture()
+            return super.handleSeek(mediaItemIndex, positionMs, seekCommand)
+        }
+    }
+
     // -- Session callback
 
     @OptIn(UnstableApi::class)
@@ -1057,9 +1244,6 @@ class MusicService : MediaSessionService() {
             val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
                 .buildUpon()
                 .add(COMMAND_SHUFFLE)
-                .add(COMMAND_PREVIOUS)
-                .add(COMMAND_PLAY)
-                .add(COMMAND_NEXT)
                 .add(COMMAND_LIKE)
                 .build()
 
@@ -1105,15 +1289,6 @@ class MusicService : MediaSessionService() {
             when (customCommand.customAction) {
                 COMMAND_SHUFFLE.customAction  -> toggleShuffle(this@MusicService)
                 COMMAND_LIKE.customAction -> like(favourites, false)
-                COMMAND_PLAY.customAction -> playerInstance?.let{ player ->
-                    if (player.isPlaying) {
-                        player.pause()
-                    } else {
-                        player.play()
-                    }
-                }
-                COMMAND_PREVIOUS.customAction -> previous()
-                COMMAND_NEXT.customAction -> next()
             }
             updateNotificationButtons(session)
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -1124,6 +1299,9 @@ class MusicService : MediaSessionService() {
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            if (orbitSharedQueueState.value) {
+                return Futures.immediateFailedFuture(UnsupportedOperationException("Orbit session active"))
+            }
             val lastUri = settings.lastSongUri
             if (lastUri.isEmpty()) {
                 return Futures.immediateFailedFuture(
@@ -1155,6 +1333,7 @@ class MusicService : MediaSessionService() {
                             .setExtras(Bundle().apply {
                                 putString("source", entry.source.name)
                                 entry.deviceId?.let { putString("deviceId", it) }
+                                entry.podcastUrl?.let { putString("podcastUrl", it) }
                             })
                             .build()
                     )
@@ -1177,16 +1356,17 @@ class MusicService : MediaSessionService() {
     private class CustomNotificationProvider(context: Context)
         : DefaultMediaNotificationProvider(context) {
 
-        private var cachedButtons: ImmutableList<CommandButton> = ImmutableList.of()
-
         override fun getMediaButtons(
             session: MediaSession,
             playerCommands: Player.Commands,
-            customLayout: ImmutableList<CommandButton>,
+            mediaButtonPreferences: ImmutableList<CommandButton>,
             showPauseButton: Boolean
         ): ImmutableList<CommandButton> {
-            if (customLayout.isNotEmpty()) cachedButtons = customLayout
-            return cachedButtons
+            val buttons = super.getMediaButtons(
+                session, playerCommands, mediaButtonPreferences, showPauseButton
+            )
+            // Keep Shuffle at the left of the expanded notification.
+            return ImmutableList.copyOf(buttons.sortedBy { it.sessionCommand != COMMAND_SHUFFLE })
         }
     }
 
@@ -1201,7 +1381,7 @@ class MusicService : MediaSessionService() {
         val dataSourceFactory = DataSource.Factory {
             OrbitRoutingDataSource(
                 defaultFactory.createDataSource(),
-                OrbitDataSource { OrbitService.peekInstance()?.audioHostAddress() }
+                OrbitDataSource { OrbitService.peekInstance()?.audioAccess() }
             )
         }
 
@@ -1221,7 +1401,18 @@ class MusicService : MediaSessionService() {
 
         setMediaNotificationProvider(CustomNotificationProvider(this))
 
-        mediaSession = MediaSession.Builder(this, player)
+        playbackPlayer = player
+        sharedQueue = OrbitSharedQueue(this, player, serviceScope, { position ->
+            orbitGuestPausedPositionState.value = position
+        }) { shuffled ->
+            val value = if (orbitSharedQueueState.value) shuffled else shuffleSave.isShuffled
+            if (isShuffleOn != value) {
+                isShuffleOn = value
+                mediaSession?.let { updateNotificationButtons(it) }
+            }
+        }
+        sessionPlayer = MusicSessionPlayer(player)
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setCallback(MusicSessionCallback())
             .setSessionActivity(
                 PendingIntent.getActivity(
@@ -1235,7 +1426,7 @@ class MusicService : MediaSessionService() {
             )
             .setBitmapLoader(EmbeddedArtBitmapLoader(this) { uri, artworkData ->
                 Handler(Looper.getMainLooper()).post {
-                    val player = mediaSession?.player ?: return@post
+                    val player = playbackPlayer ?: return@post
                     if (player.mediaItemCount == 0) return@post
                     val index = player.currentMediaItemIndex
                     if (index !in 0 until player.mediaItemCount) return@post
@@ -1261,6 +1452,21 @@ class MusicService : MediaSessionService() {
             .build()
 
         player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                sharedQueue.playerChanged(events)
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int
+            ) {
+                sharedQueue.positionDiscontinuity(newPosition.positionMs, reason)
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                repeatModeState.value = repeatMode
+                if (!orbitGuestState.value) settings.repeatMode = repeatMode
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 isPlayingState.value = isPlaying
                 updateNotificationButtons(mediaSession!!)
@@ -1269,7 +1475,7 @@ class MusicService : MediaSessionService() {
                     onUpdateNotification(mediaSession!!, false)
                 }
 
-                if (!isPlaying) {
+                if (!isPlaying && !orbitGuestState.value) {
                     settings.lastPositionMs = player.currentPosition
                     settings.lastDurationMs = player.duration.coerceAtLeast(0L)
                 }
@@ -1282,6 +1488,15 @@ class MusicService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                currentQueueEntryIdState.value = mediaItem?.mediaId
+                if (orbitGuestState.value) {
+                    currentIndexState.value = if (mediaItem == null) -1 else player.currentMediaItemIndex
+                    currentUriState.value = mediaItem?.localConfiguration?.uri
+                    isLiked = mediaItem?.takeIf { it.itemSource() == QueueItemSource.LOCAL }
+                        ?.localConfiguration?.uri?.let(favourites::isFavourite) == true
+                    updateNotificationButtons(mediaSession!!)
+                    return
+                }
                 flushPendingMove()
 
                 if (mediaItem == null) {
@@ -1329,7 +1544,7 @@ class MusicService : MediaSessionService() {
                 isLiked = isLocal && favourites.isFavourite(uri)
 
                 currentIndexState.value =
-                    instance?.mediaSession?.player?.currentMediaItemIndex ?: -1
+                    instance?.playbackPlayer?.currentMediaItemIndex ?: -1
                 currentUriState.value = uri
                 settings.lastSongUri = uri.toString()
                 settings.lastQueueIndex = player.currentMediaItemIndex
@@ -1341,7 +1556,7 @@ class MusicService : MediaSessionService() {
                     playCountJob = serviceScope.launch {
                         while (true) {
                             delay(500.milliseconds)
-                            val player = instance?.mediaSession?.player ?: return@launch
+                            val player = instance?.playbackPlayer ?: return@launch
                             if (player.isPlaying) {
                                 playStartTime += 500
                                 if (playStartTime >= 5000) {
@@ -1355,6 +1570,7 @@ class MusicService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (orbitGuestState.value) return
                 val current = player.currentMediaItem
                 val source = current?.mediaMetadata?.extras?.getString("source")?.let {
                     runCatching { QueueItemSource.valueOf(it) }.getOrNull()
@@ -1374,13 +1590,16 @@ class MusicService : MediaSessionService() {
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-                val player = instance?.mediaSession?.player ?: return
+                sharedQueue.timelineChanged()
+                val player = instance?.playbackPlayer ?: return
                 val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
                 pruneArtTracking(items)
 
                 queueState.value = items
                 currentIndexState.value = player.currentMediaItemIndex
                 currentUriState.value = player.currentMediaItem?.localConfiguration?.uri
+                currentQueueEntryIdState.value = player.currentMediaItem?.mediaId
+                if (orbitGuestState.value) return
 
                 if (timeline.isEmpty) {
                     seekTo(0)
@@ -1404,14 +1623,15 @@ class MusicService : MediaSessionService() {
                             source = extras?.getString("source")
                                 ?.let { runCatching { QueueItemSource.valueOf(it) }.getOrNull() }
                                 ?: QueueItemSource.LOCAL,
-                            deviceId = extras?.getString("deviceId")
+                            deviceId = extras?.getString("deviceId"),
+                            podcastUrl = extras?.getString("podcastUrl")
                         )
                     }
                 }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED && player.repeatMode == Player.REPEAT_MODE_OFF) {
+                if (!orbitGuestState.value && playbackState == Player.STATE_ENDED && player.repeatMode == Player.REPEAT_MODE_OFF) {
                     player.seekTo(0, 0)
                     player.pause()
                 }
@@ -1427,7 +1647,8 @@ class MusicService : MediaSessionService() {
         }
         serviceScope.launch {
             OrbitRepository.getInstance().loadedOwners.collect {
-                val p = mediaSession?.player ?: return@collect
+                if (orbitGuestState.value) return@collect
+                val p = playbackPlayer ?: return@collect
                 if (p.currentMediaItem?.isUnavailableGuest() == true) {
                     skipToAvailable(p, wrap = p.repeatMode == Player.REPEAT_MODE_ALL)
                 }
@@ -1436,9 +1657,11 @@ class MusicService : MediaSessionService() {
 
         queueState.value = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
         currentIndexState.value = player.currentMediaItemIndex
+        currentQueueEntryIdState.value = player.currentMediaItem?.mediaId
         currentSource = settings.queueSource
         queueSourceState.value = settings.queueSource
         player.repeatMode = settings.repeatMode
+        repeatModeState.value = player.repeatMode
         isShuffleOn = ShuffleSave.getInstance(this).isShuffled
 
         updateNotificationButtons(mediaSession!!)
@@ -1447,6 +1670,7 @@ class MusicService : MediaSessionService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
 
+        if (orbitGuestState.value) return START_NOT_STICKY
         intent?.let {
             if (it.getBooleanExtra(EXTRA_INIT_ONLY, false)) {
                 val settings = SettingsSave.getInstance(this)
@@ -1464,17 +1688,19 @@ class MusicService : MediaSessionService() {
                                     .setExtras(Bundle().apply {
                                         putString("source", entry.source.name)
                                         entry.deviceId?.let { id -> putString("deviceId", id) }
+                                        entry.podcastUrl?.let { url -> putString("podcastUrl", url) }
                                     })
                                     .build()
                             )
                             .build()
                     }
-                    mediaSession?.player?.apply {
+                    playbackPlayer?.apply {
                         setMediaItems(items, currentIndex, settings.lastPositionMs)
                         prepare()
                     }
-                    mediaSession?.player?.repeatMode = settings.repeatMode
+                    playbackPlayer?.repeatMode = settings.repeatMode
                 }
+                setOrbitSession(OrbitService.peekInstance()?.currentSession?.value)
                 return START_NOT_STICKY
             }
 
@@ -1522,7 +1748,7 @@ class MusicService : MediaSessionService() {
 
     override fun onDestroy() {
         OrbitService.peekInstance()?.shutdown()
-        mediaSession?.player?.let { player ->
+        playbackPlayer?.let { player ->
             settings.lastPositionMs = player.currentPosition
             settings.lastDurationMs = player.duration.coerceAtLeast(0L)
         }
@@ -1530,11 +1756,10 @@ class MusicService : MediaSessionService() {
         settings.flush()
         releaseVisualizer()
         instance = null
-        mediaSession?.run {
-            player.release()
-            release()
-            mediaSession = null
-        }
+        mediaSession?.release()
+        mediaSession = null
+        sessionPlayer.release()
+        playbackPlayer = null
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -1548,7 +1773,7 @@ class MusicService : MediaSessionService() {
     // -- Helpers
 
     private fun setAndPlay(uri: String, title: String, artist: String, startPositionMs: Long = 0L) {
-        mediaSession?.player?.apply {
+        playbackPlayer?.apply {
             setMediaItem(
                 MediaItem.Builder()
                     .setUri(uri)
@@ -1573,17 +1798,6 @@ class MusicService : MediaSessionService() {
                 if (isShuffleOn) CommandButton.ICON_SHUFFLE_ON
                 else CommandButton.ICON_SHUFFLE_OFF
             ).setSessionCommand(COMMAND_SHUFFLE).setDisplayName("Shuffle").build(),
-
-            CommandButton.Builder(CommandButton.ICON_PREVIOUS)
-                .setSessionCommand(COMMAND_PREVIOUS).setDisplayName("Previous").build(),
-
-            CommandButton.Builder(
-                if (isPlayingState.value) CommandButton.ICON_PAUSE
-                else CommandButton.ICON_PLAY
-            ).setSessionCommand(COMMAND_PLAY).setDisplayName("Play").build(),
-
-            CommandButton.Builder(CommandButton.ICON_NEXT)
-                .setSessionCommand(COMMAND_NEXT).setDisplayName("Next").build(),
 
             CommandButton.Builder(
                 if (isLiked) CommandButton.ICON_HEART_FILLED

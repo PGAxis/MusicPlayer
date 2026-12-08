@@ -6,5 +6,6 @@ data class OrbitSession(
     val hostDeviceName: String,
     val localDeviceId: String,
     val localDeviceName: String,
-    val isHost: Boolean
+    val isHost: Boolean,
+    val sharedQueue: Boolean = false
 )

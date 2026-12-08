@@ -4,12 +4,14 @@ import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.AndroidViewModel
+import androidx.media3.common.util.UnstableApi
 import dev.pgaxis.musicaxs.R
 import dev.pgaxis.musicaxs.services.MusicAxsContract
 import dev.pgaxis.musicaxs.services.MusicService
@@ -81,6 +83,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         settings.maxArtItems = 10
     }
 
+    @OptIn(UnstableApi::class)
     fun onRealBarsChanged(value: Boolean) {
         MusicService.setRealBarsEnabled(value)
     }
@@ -90,6 +93,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     private val orbitService = OrbitService.getInstance(context)
+
+    val orbitHostSharedQueue = orbitService.hostSharedQueue
+    val orbitConnectionState = orbitService.connectionState
+
+    fun onOrbitSharedQueueChanged(enabled: Boolean) = orbitService.setHostSharedQueue(enabled)
 
     var orbitDeviceName by mutableStateOf(orbitService.rawDeviceName)
         private set

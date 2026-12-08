@@ -7,6 +7,7 @@ import dev.pgaxis.musicaxs.models.Album
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import dev.pgaxis.musicaxs.repositories.AlbumRepository
 
@@ -22,8 +23,11 @@ class AlbumsViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            AlbumRepository.getInstance().albums.collect { albums ->
-                if (albums.isNotEmpty()) _uiState.value = AlbumsUiState.Ready(albums)
+            val repo = AlbumRepository.getInstance()
+            combine(repo.albums, repo.isLoaded) { albums, loaded ->
+                if (loaded) AlbumsUiState.Ready(albums) else AlbumsUiState.Loading
+            }.collect {
+                _uiState.value = it
             }
         }
     }

@@ -29,6 +29,7 @@ import dev.pgaxis.musicaxs.LocalPlayerBarTotalHeight
 import dev.pgaxis.musicaxs.R
 import dev.pgaxis.musicaxs.funcs.sortedAlphabetically
 import dev.pgaxis.musicaxs.models.Album
+import dev.pgaxis.musicaxs.templates.albumSubtitle
 
 @Composable
 fun AlbumsScreen(
@@ -73,7 +74,7 @@ fun AlbumsScreen(
                         items(sortedAlbums, key = { it.id }) { album ->
                             AlbumTile(
                                 album = album,
-                                onClick = { onOpenAlbum(album.id.toString()) }
+                                onClick = { onOpenAlbum(album.id) }
                             )
                         }
                     }
@@ -116,7 +117,7 @@ private fun AlbumTile(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = album.artist ?: stringResource(R.string.various_artists),
+            text = albumSubtitle(album),
             fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

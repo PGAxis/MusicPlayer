@@ -1,0 +1,8 @@
+Opravy chyb:
+- Přeskakování na zamykací obrazovce, ukládání jazyka na starším Androidu, odsazení karet a ovládání přehrávače
+- Úpravy tagů hlásí chyby ukládání a obnovují knihovnu
+
+Co je nového:
+- Volitelná sdílená fronta Orbitu pro hudbu i podcasty, společné ovládání a změna pořadí, posun ve skladbě jen pro hostitele a automatická synchronizace
+- Přiřazení skladeb ke stávajícím i novým albům, i stejnojmenným
+- Tlačítko fronty ji otevře i zavře

@@ -197,12 +197,10 @@ fun MainScreen(
                 }
         }
 
-        val totalHeight by remember {
-            derivedStateOf {
-                if (vm.settings.lastSongUri.isEmpty()) 0.dp
-                else PlayerBarDefaults.Height + PlayerBarDefaults.VerticalMargin * 2
-            }
-        }
+        val playerSong = currentSong?.takeIf { !it.songUri.isNullOrEmpty() }
+        val totalHeight = if (playerSong != null) {
+            PlayerBarDefaults.Height + PlayerBarDefaults.VerticalMargin * 2
+        } else 0.dp
 
         CompositionLocalProvider(LocalPlayerBarTotalHeight provides totalHeight) {
             Column(
@@ -361,9 +359,9 @@ fun MainScreen(
             }
 
             // -- Now Playing bar
-            currentSong?.let { it1 ->
+            playerSong?.let { song ->
                 ExpandablePlayer(
-                    currentSong = it1,
+                    currentSong = song,
                     bgColor = animatedBgColor,
                     txtColor = animatedTextColor,
                     onBgColorChange = { bgColor = it },

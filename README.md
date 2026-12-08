@@ -30,7 +30,9 @@ Music player that mimics default Samsung Music app... except with fixed/added th
 - Shuffle mode
 - Support for RSS feeds
 - *Playlist aware* queue
-- **Orbit** - song *sharing* over Wi-Fi Direct
+- **Orbit** lets nearby devices browse each other’s music libraries and stream songs over Wi-Fi Direct. Join a session from the Orbit tab or scan the host’s QR code.
+  - **Stand-alone queues** are the default. Everyone can add shared songs to their own queue and listen independently.
+  - **Shared queue** is an optional hosting mode with synchronized playback. Everyone can add, remove, and reorder tracks, skip, play or pause, and change repeat mode. The host can seek within a track. Orbit calibrates device clocks and gently adjusts guest playback speed to correct drift.
 
 ## Building
 

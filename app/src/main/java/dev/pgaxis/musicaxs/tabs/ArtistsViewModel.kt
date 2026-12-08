@@ -18,7 +18,7 @@ sealed interface ArtistsUiState {
 }
 
 sealed interface ArtistDetailItem {
-    data class AlbumHeader(val albumName: String) : ArtistDetailItem
+    data class AlbumHeader(val albumId: String, val albumName: String, val edition: Int?) : ArtistDetailItem
     data class SongItem(val song: Song) : ArtistDetailItem
 }
 

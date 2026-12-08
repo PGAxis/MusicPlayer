@@ -5,7 +5,7 @@ import org.json.JSONObject
 import java.io.InputStream
 import java.io.OutputStream
 
-object OrbitFraming {
+internal object OrbitFraming {
     private const val MAX_MESSAGE_BYTES = 5_000_000
 
     fun encode(message: OrbitMessage): ByteArray {

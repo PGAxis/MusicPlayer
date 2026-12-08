@@ -10,13 +10,22 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.media3.common.util.UnstableApi
 import dev.pgaxis.musicaxs.orbit.PendingOrbitJoin
 import dev.pgaxis.musicaxs.services.MusicService
+import dev.pgaxis.musicaxs.services.OrbitService
 import dev.pgaxis.musicaxs.services.Theme
 import dev.pgaxis.musicaxs.settings.SettingsSave
 import dev.pgaxis.musicaxs.ui.theme.MusicAxsAetherScheme
@@ -80,6 +89,24 @@ class MainActivity : AppCompatActivity() {
 
             MusicaxsTheme(colorScheme = colorScheme) {
                 AppNavigation()
+                val joinRequests by OrbitService.joinRequests.collectAsStateWithLifecycle()
+                joinRequests.firstOrNull()?.let { request ->
+                    AlertDialog(
+                        onDismissRequest = {},
+                        title = { Text(stringResource(R.string.orb_join_request_title)) },
+                        text = { Text(stringResource(R.string.orb_join_request_message, request.deviceName)) },
+                        confirmButton = {
+                            TextButton(onClick = { OrbitService.peekInstance()?.respondToJoin(request.id, true) }) {
+                                Text(stringResource(R.string.orb_accept_join))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { OrbitService.peekInstance()?.respondToJoin(request.id, false) }) {
+                                Text(stringResource(R.string.orb_decline_join))
+                            }
+                        }
+                    )
+                }
             }
         }
     }
@@ -96,6 +123,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @OptIn(UnstableApi::class)
     override fun onResume() {
         super.onResume()
 

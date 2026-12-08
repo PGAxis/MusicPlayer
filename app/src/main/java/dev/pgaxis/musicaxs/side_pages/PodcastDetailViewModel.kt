@@ -1,8 +1,10 @@
 package dev.pgaxis.musicaxs.side_pages
 
 import android.app.Application
+import androidx.annotation.OptIn
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.util.UnstableApi
 import dev.pgaxis.musicaxs.funcs.toMediaItem
 import dev.pgaxis.musicaxs.models.PodcastEpisode
 import dev.pgaxis.musicaxs.models.PodcastFeed
@@ -82,10 +84,12 @@ class PodcastDetailViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
+    @OptIn(UnstableApi::class)
     fun deleteEpisode(audioUrl: String) {
         PodcastDownloader.delete(context, audioUrl)
         _downloadedUrls.value -= audioUrl
 
+        if (MusicService.orbitSharedQueueState.value) return
         val localUri = PodcastDownloader.localUriFor(context, audioUrl)
         val player = MusicService.playerInstance ?: return
         val currentItem = player.currentMediaItem ?: return

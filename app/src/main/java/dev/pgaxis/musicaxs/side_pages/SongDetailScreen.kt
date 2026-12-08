@@ -23,12 +23,17 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import dev.pgaxis.musicaxs.R
+import dev.pgaxis.musicaxs.funcs.sortedAlphabetically
+import dev.pgaxis.musicaxs.models.defaultAlbumId
 import dev.pgaxis.musicaxs.templates.SideScreenHeader
+import dev.pgaxis.musicaxs.templates.albumSubtitle
 
 private val MIME_TO_EXTENSION = mapOf(
     "audio/mpeg" to "MP3",       // mp3
@@ -57,7 +62,7 @@ fun SongDetailScreen(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            vm.save()
+            vm.save(onScan)
         }
     }
 
@@ -88,28 +93,23 @@ fun SongDetailScreen(
         InfoEditableRow(
             content = vm.title,
             onUpdateTitle = vm::updateTitle,
-            enabled = vm.isEditable,
+            enabled = vm.isEditable && !vm.isSaving,
             label = stringResource(R.string.song_det_title)
         )
 
         InfoEditableRow(
             content = vm.artist,
             onUpdateTitle = vm::updateArtist,
-            enabled = vm.isEditable,
+            enabled = vm.isEditable && !vm.isSaving,
             label = stringResource(R.string.song_det_artist)
         )
 
-        InfoEditableRow(
-            content = vm.album,
-            onUpdateTitle = vm::updateAlbum,
-            enabled = vm.isEditable,
-            label = stringResource(R.string.song_det_album)
-        )
+        AlbumEditor(vm)
 
         InfoEditableRow(
             content = vm.track,
             onUpdateTitle = vm::updateTrack,
-            enabled = vm.isEditable,
+            enabled = vm.isEditable && !vm.isSaving,
             number = true,
             label = stringResource(R.string.song_det_track)
         )
@@ -203,6 +203,13 @@ fun SongDetailScreen(
 
             Spacer(Modifier.height(5.dp))
 
+            if (vm.saveFailed) {
+                Text(
+                    text = stringResource(R.string.song_det_save_failed),
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
             Button(
                 onClick = {
                     val request = vm.createWriteRequest()
@@ -223,6 +230,100 @@ fun SongDetailScreen(
                 } else {
                     Text(stringResource(if (vm.isModified) R.string.song_det_save else R.string.song_det_saved))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumEditor(vm: SongDetailViewModel) {
+    val albums by vm.libraryAlbums.collectAsStateWithLifecycle()
+    var expanded by remember { mutableStateOf(false) }
+    val enabled = vm.canAssignAlbum && !vm.isSaving
+    val query = if (vm.isEditable) vm.album.trim() else vm.album
+    val currentAlbum = albums.firstOrNull { it.id == vm.albumTargetId }
+    val defaultId = remember(vm.album) { defaultAlbumId(vm.album) }
+    val matches = remember(albums, query, vm.isEditable) {
+        val exact = albums.filter { it.name == query }
+        if (!vm.isEditable) exact
+        else exact + albums.asSequence()
+            .filter { it.name != query && it.name.contains(query, ignoreCase = true) }
+            .toList()
+            .sortedAlphabetically { it.name }
+            .sortedBy { !it.name.startsWith(query, ignoreCase = true) }
+            .take(12)
+    }
+    val canCreate = query.isNotBlank()
+    val canUseDefault = canCreate && vm.albumTargetId != defaultId && matches.none { it.id == defaultId }
+    val menuOpen = enabled && expanded && (canCreate || matches.isNotEmpty())
+
+    ExposedDropdownMenuBox(
+        expanded = menuOpen,
+        onExpandedChange = { expanded = it },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        OutlinedTextField(
+            value = vm.album,
+            onValueChange = {
+                vm.updateAlbum(it)
+                expanded = true
+            },
+            label = { Text(stringResource(R.string.song_det_album)) },
+            enabled = enabled,
+            readOnly = !vm.isEditable,
+            singleLine = true,
+            supportingText = when {
+                vm.creatingAlbum -> ({ Text(stringResource(R.string.song_det_new_album)) })
+                currentAlbum?.edition != null -> ({ Text(albumSubtitle(currentAlbum)) })
+                else -> null
+            },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = menuOpen) },
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedBorderColor = MaterialTheme.colorScheme.tertiary
+            ),
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.fillMaxWidth().menuAnchor(
+                type = if (vm.isEditable) ExposedDropdownMenuAnchorType.PrimaryEditable
+                    else ExposedDropdownMenuAnchorType.PrimaryNotEditable,
+                enabled = enabled
+            )
+        )
+        ExposedDropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 320.dp)
+        ) {
+            if (canCreate) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.song_det_create_album, query)) },
+                    onClick = {
+                        vm.createAlbum()
+                        expanded = false
+                    }
+                )
+            }
+            if (canUseDefault) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.song_det_default_album)) },
+                    onClick = {
+                        vm.useDefaultAlbum()
+                        expanded = false
+                    }
+                )
+            }
+            for (existing in matches) {
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(existing.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(albumSubtitle(existing), style = MaterialTheme.typography.bodySmall)
+                        }
+                    },
+                    onClick = {
+                        vm.selectAlbum(existing)
+                        expanded = false
+                    }
+                )
             }
         }
     }

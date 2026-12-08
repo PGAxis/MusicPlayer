@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import dev.pgaxis.musicaxs.services.MusicService
 import dev.pgaxis.musicaxs.settings.FavouritesSave
 import dev.pgaxis.musicaxs.settings.SettingsSave
@@ -22,12 +23,14 @@ sealed interface PlayType {
     data object Continue : PlayType
 }
 
+@UnstableApi
 class ExpandablePlayerViewModel(application: Application) : AndroidViewModel(application) {
     private val settings = SettingsSave.getInstance(application)
     private val favourites = FavouritesSave.getInstance(application)
 
     private val _uiState = MutableStateFlow<PlayType>(PlayType.Repeat)
     val uiState: StateFlow<PlayType> = _uiState.asStateFlow()
+    val orbitGuest = MusicService.orbitGuestState
 
     private val _positionMs = MutableStateFlow(0L)
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
@@ -46,6 +49,9 @@ class ExpandablePlayerViewModel(application: Application) : AndroidViewModel(app
         Log.d("SongCVM", "pos: ${_positionMs.value}, dur: ${_durationMs.value}")
 
         _uiState.value = getPlayTypeByNum(settings.repeatMode)
+        viewModelScope.launch {
+            MusicService.repeatModeState.collect { _uiState.value = getPlayTypeByNum(it) }
+        }
 
         viewModelScope.launch {
             MusicService.isPlayingState.collectLatest { isPlaying ->
@@ -65,6 +71,10 @@ class ExpandablePlayerViewModel(application: Application) : AndroidViewModel(app
         }
 
         viewModelScope.launch {
+            MusicService.orbitGuestPausedPositionState.collect { performCheck() }
+        }
+
+        viewModelScope.launch {
             MusicService.queueState.collectLatest { queue ->
                 if (queue.isEmpty()) {
                     _positionMs.value = 0L
@@ -74,6 +84,7 @@ class ExpandablePlayerViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun onScrub(positionMs: Long) {
+        if (orbitGuest.value) return
         lastScrubPositionMs = positionMs
         _isScrubbing.value = true
         _positionMs.value = positionMs
@@ -81,6 +92,7 @@ class ExpandablePlayerViewModel(application: Application) : AndroidViewModel(app
 
     fun onScrubStop() {
         _isScrubbing.value = false
+        if (orbitGuest.value) return
         val player = MusicService.playerInstance
         if (player != null && player.duration > 0L) {
             MusicService.seekTo(lastScrubPositionMs)
@@ -105,6 +117,7 @@ class ExpandablePlayerViewModel(application: Application) : AndroidViewModel(app
     fun seekForward10() = MusicService.seekBy(10_000L)
 
     fun changePlayType() {
+        if (MusicService.cycleSharedRepeatMode()) return
         val next = getNextPlayType()
         Log.d("Repeat type", "$next")
         _uiState.value = next
@@ -133,18 +146,9 @@ class ExpandablePlayerViewModel(application: Application) : AndroidViewModel(app
         if (_isScrubbing.value) return
 
         val player = MusicService.playerInstance
-        if (player != null) {
-            val duration = player.duration.coerceAtLeast(0L)
-            if (duration > 0L) {
-                _positionMs.value = player.currentPosition
-                _durationMs.value = duration
-            } else {
-                _positionMs.value = 0L
-                _durationMs.value = 0L
-            }
-        } else {
-            _positionMs.value = 0L
-            _durationMs.value = 0L
-        }
+        val duration = player?.duration?.coerceAtLeast(0L) ?: 0L
+        val hostPosition = MusicService.orbitGuestPausedPositionState.value
+        _positionMs.value = hostPosition ?: if (player != null && duration > 0) player.currentPosition else 0L
+        _durationMs.value = duration
     }
 }

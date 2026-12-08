@@ -58,6 +58,7 @@ import dev.pgaxis.musicaxs.templates.AddToSheet
 import dev.pgaxis.musicaxs.templates.ListDivider
 import dev.pgaxis.musicaxs.templates.SideScreenHeader
 import dev.pgaxis.musicaxs.templates.SongRow
+import dev.pgaxis.musicaxs.templates.albumSubtitle
 
 enum class Expanded {
     SONGS, ARTISTS, ALBUMS, NONE
@@ -236,12 +237,15 @@ fun SearchScreen(
                             else Expanded.NONE
                         }
                     }
-                    items(items = if (expandedPart == Expanded.ALBUMS) results.albums else results.albums.take(5), key = { "album_${it.name}" }) { album ->
+                    items(items = if (expandedPart == Expanded.ALBUMS) results.albums else results.albums.take(5), key = { "album_${it.id}" }) { album ->
                         ListItem(
-                            supportingContent = { Text(pluralStringResource(R.plurals.song_count, album.size, album.size)) },
+                            supportingContent = {
+                                val count = pluralStringResource(R.plurals.song_count, album.songCount, album.songCount)
+                                Text("${albumSubtitle(album)} · $count")
+                            },
                             leadingContent = {
                                 AsyncImage(
-                                    model = album.artUri,
+                                    model = album.albumArtUri,
                                     contentDescription = null,
                                     error = painterResource(R.drawable.default_cover),
                                     placeholder = painterResource(R.drawable.default_cover),
@@ -249,7 +253,7 @@ fun SearchScreen(
                                     contentScale = ContentScale.Crop
                                 )
                             },
-                            modifier = Modifier.clickable { onOpenAlbum(album.id.toString()) }
+                            modifier = Modifier.clickable { onOpenAlbum(album.id) }
                         ) {
                             Text(album.name, fontWeight = FontWeight.Medium)
                         }

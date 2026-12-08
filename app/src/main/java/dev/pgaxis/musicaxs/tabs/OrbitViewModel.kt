@@ -53,6 +53,7 @@ class OrbitViewModel(application: Application) : AndroidViewModel(application) {
     val discoveredHosts: StateFlow<List<DiscoveredHost>> = orbitService.discoveredHosts
     val orbitPeers: StateFlow<List<OrbitPeerIdentity>> = orbitService.orbitPeers
     val currentSession: StateFlow<OrbitSession?> = orbitService.currentSession
+    internal val guestJoinFailure = orbitService.guestJoinFailure
 
     private val _discoveryTimedOut = MutableStateFlow(false)
     val discoveryTimedOut: StateFlow<Boolean> = _discoveryTimedOut.asStateFlow()
@@ -77,7 +78,7 @@ class OrbitViewModel(application: Application) : AndroidViewModel(application) {
         _selectedOwnerId
     ) { songs, deviceNames, loadedOwners, selectedId ->
         val owners = deviceNames
-            .map { (id, name) -> OrbitOwner(id, name.ifBlank { id.take(6) }, id in loadedOwners) }
+            .map { [id, name] -> OrbitOwner(id, name.ifBlank { id.take(6) }, id in loadedOwners) }
             .sortedBy { it.displayName.lowercase() }
 
         val selected = owners.find { it.deviceId == selectedId }
@@ -93,11 +94,12 @@ class OrbitViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<OrbitSongsUiState> = combine(
         _hasPermission,
         orbitService.connectionState,
+        currentSession,
         sessionState
-    ) { hasPermission, connection, session ->
+    ) { hasPermission, connection, current, session ->
         when {
             !hasPermission -> OrbitSongsUiState.PermissionRequired
-            connection is OrbitConnectionState.Connected -> session
+            connection is OrbitConnectionState.Connected && !current?.hostDeviceId.isNullOrEmpty() -> session
             else -> OrbitSongsUiState.NotConnected
         }
     }.stateIn(

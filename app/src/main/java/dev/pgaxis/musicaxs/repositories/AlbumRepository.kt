@@ -19,11 +19,11 @@ class AlbumRepository private constructor() {
 
     private val _albums = MutableStateFlow<List<Album>>(emptyList())
     val albums: StateFlow<List<Album>> = _albums.asStateFlow()
+    private val _isLoaded = MutableStateFlow(false)
+    val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
 
     fun update(albums: List<Album>) {
         _albums.value = albums
+        _isLoaded.value = true
     }
-
-    fun resolveAlbum(name: String, artist: String): Album? =
-        albums.value.find { it.name == name && it.artist == artist }
 }

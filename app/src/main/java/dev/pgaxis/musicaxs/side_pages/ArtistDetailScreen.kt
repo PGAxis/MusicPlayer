@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,13 +100,15 @@ fun ArtistDetailScreen(
                 ) {
                     itemsIndexed(items, key = { _, item ->
                         when (item) {
-                            is ArtistDetailItem.AlbumHeader -> "header_${item.albumName}"
+                            is ArtistDetailItem.AlbumHeader -> "header_${item.albumId}"
                             is ArtistDetailItem.SongItem -> item.song.id
                         }
                     }) { index, item ->
                         when (item) {
                             is ArtistDetailItem.AlbumHeader -> Text(
-                                text = item.albumName,
+                                text = item.edition?.let {
+                                    stringResource(R.string.album_edition_artist, item.albumName, it)
+                                } ?: item.albumName,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,

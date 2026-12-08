@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.pgaxis.musicaxs.funcs.splitByArtistSeparator
 import dev.pgaxis.musicaxs.models.Artist
+import dev.pgaxis.musicaxs.repositories.AlbumRepository
 import dev.pgaxis.musicaxs.repositories.ArtistRepository
 import dev.pgaxis.musicaxs.repositories.SongRepository
 import dev.pgaxis.musicaxs.settings.SettingsSave
@@ -34,8 +35,9 @@ class ArtistDetailViewModel(application: Application) : AndroidViewModel(applica
 
     val detailItems: StateFlow<List<ArtistDetailItem>> = combine(
         _artistName,
-        SongRepository.getInstance().songs
-    ) { name, songs ->
+        SongRepository.getInstance().songs,
+        AlbumRepository.getInstance().albums
+    ) { name, songs, albums ->
         name ?: return@combine emptyList()
         val separator = settings.artistSeparatorRegex
         val grouped = songs
@@ -44,12 +46,13 @@ class ArtistDetailViewModel(application: Application) : AndroidViewModel(applica
                     song.artist.splitByArtistSeparator(separator).any { it.equals(name, ignoreCase = true) }
             }
             .sortedWith(compareBy({ it.album }, { it.track }))
-            .groupBy { it.album }
+            .groupBy { it.libraryAlbumId }
 
+        val albumsById = albums.associateBy { it.id }
 
         buildList {
-            grouped.forEach { (albumName, albumSongs) ->
-                add(ArtistDetailItem.AlbumHeader(albumName))
+            grouped.forEach { [albumId, albumSongs] ->
+                add(ArtistDetailItem.AlbumHeader(albumId, albumSongs.first().album, albumsById[albumId]?.edition))
                 albumSongs.forEach { add(ArtistDetailItem.SongItem(it)) }
             }
         }

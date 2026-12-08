@@ -6,22 +6,26 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.media3.common.util.UnstableApi
 import dev.pgaxis.musicaxs.models.OrbitSong
-import dev.pgaxis.musicaxs.orbit.ConnectedPeer
 import dev.pgaxis.musicaxs.orbit.DiscoveredHost
 import dev.pgaxis.musicaxs.orbit.IncomingMessage
+import dev.pgaxis.musicaxs.orbit.OrbitAudioAccess
 import dev.pgaxis.musicaxs.orbit.OrbitAudioChannel
 import dev.pgaxis.musicaxs.orbit.OrbitAudioProtocol
 import dev.pgaxis.musicaxs.orbit.OrbitConnectionManager
 import dev.pgaxis.musicaxs.orbit.OrbitConnectionState
+import dev.pgaxis.musicaxs.orbit.OrbitJoinRequest
 import dev.pgaxis.musicaxs.orbit.OrbitMessage
 import dev.pgaxis.musicaxs.orbit.OrbitPeerIdentity
 import dev.pgaxis.musicaxs.orbit.OrbitProtocol
 import dev.pgaxis.musicaxs.orbit.OrbitQrCode
 import dev.pgaxis.musicaxs.orbit.OrbitSession
 import dev.pgaxis.musicaxs.orbit.OrbitSocketManager
+import dev.pgaxis.musicaxs.orbit.locksQueueSetting
 import dev.pgaxis.musicaxs.repositories.OrbitRepository
 import dev.pgaxis.musicaxs.repositories.SongRepository
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +43,7 @@ class OrbitService private constructor(context: Context) {
         private const val PREFS_NAME = "orbit_identity"
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_DEVICE_NAME = "device_name"
+        private const val KEY_SHARED_QUEUE = "shared_queue"
         private const val DEFAULT_SESSION_NAME = "Orbit Session"
         private const val LIBRARY_CHUNK_SIZE = 300
 
@@ -49,6 +54,9 @@ class OrbitService private constructor(context: Context) {
             instance ?: synchronized(this) {
                 instance ?: OrbitService(context.applicationContext).also { instance = it }
             }
+
+        private val pendingJoinRequests = MutableStateFlow<List<OrbitJoinRequest>>(emptyList())
+        val joinRequests = pendingJoinRequests.asStateFlow()
 
         fun peekInstance(): OrbitService? = instance
     }
@@ -68,16 +76,19 @@ class OrbitService private constructor(context: Context) {
         context = appContext,
         scope = scope,
         localDeviceId = { deviceId },
+        isApprovedToken = socketManager::isApprovedAudioToken,
         sendControl = { id, message -> socketManager.sendTo(id, message) }
     )
 
     val orbitPeers: StateFlow<List<OrbitPeerIdentity>> = socketManager.peers
+    internal val guestJoinFailure = socketManager.guestJoinFailure
+
+    fun respondToJoin(id: String, accept: Boolean) = socketManager.respondToJoin(id, accept)
 
     private val _currentSession = MutableStateFlow<OrbitSession?>(null)
     val currentSession: StateFlow<OrbitSession?> = _currentSession.asStateFlow()
 
     val discoveredHosts: StateFlow<List<DiscoveredHost>> = connectionManager.discoveredHosts
-    val connectedPeers: StateFlow<List<ConnectedPeer>> = connectionManager.connectedPeers
 
     val deviceId: String
         get() = prefs.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
@@ -93,8 +104,25 @@ class OrbitService private constructor(context: Context) {
             if (value.isBlank()) remove(KEY_DEVICE_NAME) else putString(KEY_DEVICE_NAME, value)
         }
 
+    private val _hostSharedQueue = MutableStateFlow(prefs.getBoolean(KEY_SHARED_QUEUE, false))
+    val hostSharedQueue = _hostSharedQueue.asStateFlow()
+
+    fun setHostSharedQueue(enabled: Boolean) {
+        if (_currentSession.value != null || connectionState.value.locksQueueSetting) return
+        prefs.edit { putBoolean(KEY_SHARED_QUEUE, enabled) }
+        _hostSharedQueue.value = enabled
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun updateSession(session: OrbitSession?) {
+        _currentSession.value = session
+        MusicService.onOrbitSessionChanged(session)
+    }
+
     private var pendingSessionName: String = DEFAULT_SESSION_NAME
     private var pendingHostDeviceName: String = ""
+    private var expectedHostId: String = ""
+    private var sessionRequested = false
 
     private val pendingLibraries = mutableMapOf<String, MutableList<OrbitSong>>()
     private var knownPeerIds: Set<String> = emptySet()
@@ -105,30 +133,39 @@ class OrbitService private constructor(context: Context) {
             connectionManager.state.collect { state ->
                 when (state) {
                     is OrbitConnectionState.Connected -> {
-                        if (_currentSession.value == null) {
-                            _currentSession.value = OrbitSession(
+                        if (sessionRequested && _currentSession.value == null) {
+                            updateSession(OrbitSession(
                                 sessionName = pendingSessionName,
                                 hostDeviceId = if (state.isGroupOwner) deviceId else "",
                                 hostDeviceName = if (state.isGroupOwner) deviceName else pendingHostDeviceName,
                                 localDeviceId = deviceId,
                                 localDeviceName = deviceName,
-                                isHost = state.isGroupOwner
-                            )
+                                isHost = state.isGroupOwner,
+                                sharedQueue = state.isGroupOwner && hostSharedQueue.value
+                            ))
                             if (state.isGroupOwner) {
-                                socketManager.startAsHost(deviceId, deviceName)
+                                socketManager.startAsHost(deviceId, deviceName, hostSharedQueue.value)
                                 audioChannel.startServer()
                             } else {
-                                socketManager.startAsGuest(state.groupOwnerAddress, deviceId, deviceName)
+                                socketManager.startAsGuest(state.groupOwnerAddress, expectedHostId, deviceId, deviceName)
                             }
                         }
                     }
-                    is OrbitConnectionState.Idle, is OrbitConnectionState.Failed -> {
-                        _currentSession.value = null
-                        socketManager.stop()
-                        audioChannel.stop()
-                        resetSyncState()
-                    }
+                    is OrbitConnectionState.Idle, is OrbitConnectionState.Failed -> stopSessionTransport()
                     else -> Unit
+                }
+            }
+        }
+
+        scope.launch {
+            socketManager.joinRequests.collect { pendingJoinRequests.value = it }
+        }
+
+        scope.launch {
+            socketManager.guestJoinFailure.collect { failure ->
+                val session = _currentSession.value
+                if (failure != null && session != null && !session.isHost && session.hostDeviceId.isEmpty()) {
+                    leaveSession()
                 }
             }
         }
@@ -159,6 +196,7 @@ class OrbitService private constructor(context: Context) {
 
     // ---- Library sync --------------------------------------------------------------------
 
+    @OptIn(UnstableApi::class)
     private fun onHostPeersChanged(peers: List<OrbitPeerIdentity>) {
         orbitRepo.setMembers(peers.associate { it.deviceId to it.deviceName })
 
@@ -167,6 +205,7 @@ class OrbitService private constructor(context: Context) {
         knownPeerIds = ids
 
         for (newId in added) {
+            if (_currentSession.value?.sharedQueue == true) MusicService.sendOrbitQueue(newId)
             sendLibrary(newId, deviceId, ownLibrary())
             for (otherId in peers.map { it.deviceId }) {
                 if (otherId != newId && otherId in orbitRepo.loadedOwners.value) {
@@ -177,19 +216,56 @@ class OrbitService private constructor(context: Context) {
     }
 
     private fun onGuestPeersChanged(session: OrbitSession, peers: List<OrbitPeerIdentity>) {
-        val host = peers.firstOrNull() ?: return
-        _currentSession.value = session.copy(
+        val host = peers.firstOrNull()
+        if (host == null) {
+            if (session.hostDeviceId.isNotEmpty()) leaveSession()
+            return
+        }
+        updateSession(session.copy(
             hostDeviceId = host.deviceId,
-            hostDeviceName = host.deviceName
-        )
+            hostDeviceName = host.deviceName,
+            sharedQueue = host.sharedQueue
+        ))
         if (knownPeerIds.isEmpty()) {
             knownPeerIds = peers.map { it.deviceId }.toSet()
             sendLibrary(toDeviceId = null, ownerId = deviceId, songs = ownLibrary())
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun handleIncoming(incoming: IncomingMessage) {
+        if (incoming.from !in orbitPeers.value) return
         when (val message = incoming.message) {
+            is OrbitMessage.QueueChunk, is OrbitMessage.QueuePlayback -> {
+                val session = _currentSession.value ?: return
+                val host = orbitPeers.value.firstOrNull() ?: return
+                if (session.isHost || !host.sharedQueue || incoming.from != host) return
+                if (!session.sharedQueue) onGuestPeersChanged(session, listOf(host))
+                MusicService.receiveOrbitQueue(message, incoming.receivedAtElapsedMs)
+            }
+
+            is OrbitMessage.QueueClock -> {
+                val session = _currentSession.value ?: return
+                if (!session.sharedQueue) return
+                if (session.isHost && message.hostTimeMs == null) {
+                    sendQueueUpdate(
+                        message.copy(
+                            hostTimeMs = System.currentTimeMillis(),
+                            hostReceivedElapsedMs = incoming.receivedAtElapsedMs
+                        ),
+                        incoming.from.deviceId
+                    )
+                } else if (!session.isHost && incoming.from.deviceId == session.hostDeviceId) {
+                    MusicService.receiveOrbitQueue(message, incoming.receivedAtElapsedMs)
+                }
+            }
+
+            is OrbitMessage.QueueEdit -> {
+                val session = _currentSession.value ?: return
+                if (!session.isHost || !session.sharedQueue) return
+                MusicService.receiveOrbitEdit(message)
+            }
+
             is OrbitMessage.Roster -> {
                 if (_currentSession.value?.isHost == false) {
                     orbitRepo.setMembers(
@@ -217,16 +293,17 @@ class OrbitService private constructor(context: Context) {
             }
 
             is OrbitMessage.StreamRequest -> {
-                if (_currentSession.value?.isHost != false) return
-                val host = audioHostAddress() ?: return
-                audioChannel.serveRequest(message.requestId, message.localSongId, message.position, host)
+                val session = _currentSession.value ?: return
+                if (session.isHost || incoming.from.deviceId != session.hostDeviceId) return
+                val access = audioAccess() ?: return
+                audioChannel.serveRequest(message.requestId, message.localSongId, message.position, access)
             }
 
             is OrbitMessage.ArtworkRequest -> {
                 val session = _currentSession.value ?: return
                 if (session.isHost || incoming.from.deviceId != session.hostDeviceId) return
-                val host = audioHostAddress() ?: return
-                audioChannel.serveArtworkRequest(message.requestId, message.localSongId, host)
+                val access = audioAccess() ?: return
+                audioChannel.serveArtworkRequest(message.requestId, message.localSongId, access)
             }
 
             else -> Unit
@@ -276,12 +353,17 @@ class OrbitService private constructor(context: Context) {
         ContextCompat.checkSelfPermission(appContext, discoveryPermission()) ==
                 PackageManager.PERMISSION_GRANTED
 
+    @OptIn(UnstableApi::class)
     fun startSession(sessionName: String = DEFAULT_SESSION_NAME) {
         if (!hasDiscoveryPermission()) {
             connectionManager.reportMissingPermission()
             return
         }
         pendingSessionName = sessionName
+        expectedHostId = ""
+        sessionRequested = true
+        socketManager.clearGuestJoinFailure()
+        MusicService.initializeService(appContext)
         connectionManager.startHosting(deviceId, deviceName, sessionName)
     }
 
@@ -290,9 +372,11 @@ class OrbitService private constructor(context: Context) {
             connectionManager.reportMissingPermission()
             return
         }
+        socketManager.clearGuestJoinFailure()
         connectionManager.startDiscovering()
     }
 
+    @OptIn(UnstableApi::class)
     fun joinSession(host: DiscoveredHost, sessionName: String = DEFAULT_SESSION_NAME) {
         if (!hasDiscoveryPermission()) {
             connectionManager.reportMissingPermission()
@@ -300,12 +384,17 @@ class OrbitService private constructor(context: Context) {
         }
         pendingSessionName = host.sessionName.ifEmpty { sessionName }
         pendingHostDeviceName = host.deviceName
+        expectedHostId = host.orbitId
+        sessionRequested = true
+        socketManager.clearGuestJoinFailure()
+        MusicService.initializeService(appContext)
         connectionManager.joinSession(host.orbitId)
     }
 
     fun buildJoinQrPayload(): String =
         OrbitQrCode.buildJoinPayload(deviceId, deviceName, pendingSessionName)
 
+    @OptIn(UnstableApi::class)
     fun joinFromQr(payload: String) {
         val info = OrbitQrCode.parseJoinPayload(payload)
         if (info == null) {
@@ -320,12 +409,30 @@ class OrbitService private constructor(context: Context) {
         Log.d("Orbit", "QR join: ${info.deviceName} (${info.orbitId})")
         pendingSessionName = info.sessionName
         pendingHostDeviceName = info.deviceName
+        expectedHostId = info.orbitId
+        sessionRequested = true
+        socketManager.clearGuestJoinFailure()
+        MusicService.initializeService(appContext)
         connectionManager.joinSession(info.orbitId, rediscover = true)
     }
 
-    fun audioHostAddress(): String? = when (val s = connectionState.value) {
-        is OrbitConnectionState.Connected -> if (s.isGroupOwner) "127.0.0.1" else s.groupOwnerAddress
-        else -> null
+    internal fun sendToQueueHost(message: OrbitMessage) {
+        val session = _currentSession.value ?: return
+        if (!session.sharedQueue || session.isHost) return
+        socketManager.sendTo(session.hostDeviceId, message)
+    }
+
+    internal fun sendQueueUpdate(message: OrbitMessage, to: String? = null) {
+        val session = _currentSession.value ?: return
+        if (!session.isHost || !session.sharedQueue) return
+        if (to == null) socketManager.broadcast(message) else socketManager.sendTo(to, message)
+    }
+
+    internal fun audioAccess(): OrbitAudioAccess? {
+        val session = _currentSession.value ?: return null
+        val connection = connectionState.value as? OrbitConnectionState.Connected ?: return null
+        return if (session.isHost) OrbitAudioAccess("127.0.0.1", "")
+        else socketManager.guestAudioToken()?.let { OrbitAudioAccess(connection.groupOwnerAddress, it) }
     }
 
     // The Coil fetcher and the media session bitmap loader call this off the main thread.
@@ -338,18 +445,20 @@ class OrbitService private constructor(context: Context) {
                 it.deviceId == session.hostDeviceId && it.protocolVersion >= OrbitProtocol.ARTWORK_VERSION
             }
         ) return null
-        val host = audioHostAddress() ?: return null
-        return audioChannel.requestArtwork(host, ownerId, songId)
+        val access = audioAccess() ?: return null
+        return audioChannel.requestArtwork(access, ownerId, songId)
     }
 
     fun leaveSession() {
+        stopSessionTransport()
         connectionManager.leaveSession()
-        _currentSession.value = null
     }
 
-    fun shutdown() {
-        connectionManager.leaveSession()
-        _currentSession.value = null
+    fun shutdown() = leaveSession()
+
+    private fun stopSessionTransport() {
+        sessionRequested = false
+        updateSession(null)
         socketManager.stop()
         audioChannel.stop()
         resetSyncState()

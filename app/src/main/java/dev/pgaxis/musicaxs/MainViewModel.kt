@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.media3.session.MediaController
@@ -23,11 +24,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import androidx.core.net.toUri
 import androidx.lifecycle.viewModelScope
-import dev.pgaxis.musicaxs.models.Album
+import androidx.media3.common.util.UnstableApi
 import dev.pgaxis.musicaxs.models.Playlist
 import dev.pgaxis.musicaxs.models.QueueItemSource
 import dev.pgaxis.musicaxs.models.deriveArtists
-import dev.pgaxis.musicaxs.models.resolveAlbumArtists
+import dev.pgaxis.musicaxs.models.deriveAlbums
+import dev.pgaxis.musicaxs.repositories.AlbumAssignments
 import dev.pgaxis.musicaxs.repositories.AlbumRepository
 import dev.pgaxis.musicaxs.repositories.ArtistRepository
 import dev.pgaxis.musicaxs.repositories.PlaylistRepository
@@ -35,11 +37,14 @@ import dev.pgaxis.musicaxs.repositories.SongRepository
 import dev.pgaxis.musicaxs.services.AlbumArtPreloader
 import dev.pgaxis.musicaxs.services.PlaylistToQueue
 import dev.pgaxis.musicaxs.settings.FavouritesSave
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class CurrentSong(
@@ -60,6 +65,7 @@ private val SUPPORTED_MIME_TYPES = setOf(
     "audio/m4a",        // m4a (alternate)
 )
 
+@OptIn(UnstableApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val context = getApplication<Application>()
 
@@ -67,6 +73,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = PlaylistRepository.getInstance(context)
     private val songRepo = SongRepository.getInstance()
     private val albumRepo = AlbumRepository.getInstance()
+    private val albumAssignments = AlbumAssignments.getInstance(context)
+    private val scanMutex = Mutex()
     private val artistRepo = ArtistRepository.getInstance()
     private val favRepo = FavouritesSave.getInstance(context)
 
@@ -135,6 +143,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onPlayPause() {
+        if (MusicService.togglePlayback()) return
         controller?.let { player ->
             if (player.isPlaying) {
                 player.pause()
@@ -173,55 +182,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun scanAll() {
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val allSongs = querySongs()
-                val hidden = settings.filteredSongs.toSet()
-                val (filtered, songs) = allSongs.partition { it.id in hidden }
+            scanMutex.withLock { scanLibrary() }
+        }
+    }
 
-                if (filtered.size != settings.filteredSongs.size) {
-                    settings.filteredSongs = filtered.map { it.id }
-                }
+    private suspend fun scanLibrary() {
+        try {
+            val allSongs = albumAssignments.applyTo(querySongs())
+            val hidden = settings.filteredSongs.toSet()
+            val [filtered, songs] = allSongs.partition { it.id in hidden }
 
-                val albums = resolveAlbumArtists(queryAlbums(), songs, settings.artistSeparatorRegex)
-                val artists = deriveArtists(songs, albums, settings.artistSeparatorRegex)
-                songRepo.update(songs, filtered)
-                albumRepo.update(albums)
-                artistRepo.update(artists)
-                prewarmAlbumArtCache(allSongs)
-                favRepo.removeDeletedSongs(context)
+            if (filtered.size != settings.filteredSongs.size) {
+                settings.filteredSongs = filtered.map { it.id }
+            }
 
-                playlistToQueue.syncQueueWithPlaylist()
+            val albums = deriveAlbums(songs, settings.artistSeparatorRegex)
+            val artists = deriveArtists(songs, albums, settings.artistSeparatorRegex)
+            songRepo.update(songs, filtered)
+            albumRepo.update(albums)
+            artistRepo.update(artists)
+            prewarmAlbumArtCache(allSongs)
+            favRepo.removeDeletedSongs(context)
 
-                withContext(Dispatchers.Main) {
-                    val songsByUri = songs.associateBy { it.uri.toString() }
-                    val player = MusicService.playerInstance ?: return@withContext
-                    (player.mediaItemCount - 1 downTo 0).forEach { index ->
-                        val item = player.getMediaItemAt(index)
-                        val uri = item.localConfiguration?.uri?.toString() ?: return@forEach
-                        val song = songsByUri[uri]
-                        if (song == null) {
-                            MusicService.removeFromQueue(context, index)
-                        } else {
-                            val currentTitle = item.mediaMetadata.title?.toString()
-                            val currentArtist = item.mediaMetadata.artist?.toString()
-                            if (currentTitle != song.title || currentArtist != song.artist) {
-                                player.replaceMediaItem(
-                                    index,
-                                    item.buildUpon()
-                                        .setMediaMetadata(
-                                            item.mediaMetadata.buildUpon()
-                                                .setTitle(song.title)
-                                                .setArtist(song.artist)
-                                                .build()
-                                        )
-                                        .build()
-                                )
-                            }
+            playlistToQueue.syncQueueWithPlaylist()
+
+            withContext(Dispatchers.Main) {
+                if (MusicService.orbitGuestState.value) return@withContext
+                val songsByUri = songs.associateBy { it.uri.toString() }
+                val player = MusicService.playerInstance ?: return@withContext
+                (player.mediaItemCount - 1 downTo 0).forEach { index ->
+                    val item = player.getMediaItemAt(index)
+                    val source = item.mediaMetadata.extras?.getString("source")
+                    if (source == QueueItemSource.GUEST.name || source == QueueItemSource.PODCAST.name) return@forEach
+                    val uri = item.localConfiguration?.uri?.toString() ?: return@forEach
+                    val song = songsByUri[uri]
+                    if (song == null) {
+                        MusicService.removeFromQueue(context, index)
+                    } else {
+                        val currentTitle = item.mediaMetadata.title?.toString()
+                        val currentArtist = item.mediaMetadata.artist?.toString()
+                        if (currentTitle != song.title || currentArtist != song.artist) {
+                            player.replaceMediaItem(
+                                index,
+                                item.buildUpon()
+                                    .setMediaMetadata(
+                                        item.mediaMetadata.buildUpon()
+                                            .setTitle(song.title)
+                                            .setArtist(song.artist)
+                                            .build()
+                                    )
+                                    .build()
+                            )
                         }
                     }
                 }
-            } catch (_: Exception) { }
-        }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) { }
     }
 
     private fun prewarmAlbumArtCache(songs: List<Song>) {
@@ -297,51 +315,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         return songs
-    }
-
-    private fun queryAlbums(): List<Album> {
-        val projection = arrayOf(
-            MediaStore.Audio.Albums._ID,
-            MediaStore.Audio.Albums.ALBUM,
-            MediaStore.Audio.Albums.ARTIST,
-            MediaStore.Audio.Albums.NUMBER_OF_SONGS,
-        )
-
-        val albums = mutableListOf<Album>()
-
-        val whatsAppFilter = if (settings.hideWhatsAppAudio)
-            "${MediaStore.Audio.Albums.ALBUM} != 'WhatsApp Audio'"
-        else null
-
-        context.contentResolver.query(
-            MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI,
-            projection,
-            whatsAppFilter,
-            null,
-            "${MediaStore.Audio.Albums.ALBUM} ASC"
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Albums._ID)
-            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Albums.ALBUM)
-            val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Albums.ARTIST)
-            val songCountCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Albums.NUMBER_OF_SONGS)
-
-            while (cursor.moveToNext()) {
-                val id = cursor.getLong(idCol)
-                albums.add(
-                    Album(
-                        id = id,
-                        name = cursor.getString(nameCol) ?: "Unknown",
-                        artist = cursor.getString(artistCol) ?: "Unknown",
-                        songCount = cursor.getInt(songCountCol),
-                        albumArtUri = ContentUris.withAppendedId(
-                            "content://media/external/audio/albumart".toUri(), id
-                        )
-                    )
-                )
-            }
-        }
-
-        return albums
     }
 
     override fun onCleared() {

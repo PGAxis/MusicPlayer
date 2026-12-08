@@ -147,7 +147,8 @@ class SettingsSave private constructor(context: Context): ISettings {
         val albumArtUri: String? = null,
         val durationMs: Long = 0L,
         val source: QueueItemSource = QueueItemSource.LOCAL,
-        val deviceId: String? = null
+        val deviceId: String? = null,
+        val podcastUrl: String? = null
     )
 
     fun flush() {

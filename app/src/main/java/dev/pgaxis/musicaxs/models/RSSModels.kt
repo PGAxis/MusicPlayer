@@ -16,5 +16,6 @@ data class PodcastEpisode(
     val description: String,
     val audioUrl: String,
     val publishDate: String,
-    val durationMs: Long
+    val durationMs: Long,
+    val playbackUrl: String = audioUrl
 )
