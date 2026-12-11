@@ -19,8 +19,8 @@ android {
         applicationId = "dev.pgaxis.musicaxs"
         minSdk = 25
         targetSdk = 37
-        versionCode = 40
-        versionName = "1.15.1"
+        versionCode = 41
+        versionName = "1.15.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

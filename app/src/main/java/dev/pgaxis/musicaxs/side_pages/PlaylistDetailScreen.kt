@@ -2,6 +2,7 @@ package dev.pgaxis.musicaxs.side_pages
 
 import android.content.res.Configuration
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
@@ -39,6 +40,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.util.UnstableApi
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import dev.pgaxis.musicaxs.R
@@ -62,6 +64,7 @@ private val ART_FULL_SIZE = 150.dp
 private val ART_TITLE_SPACING = 16.dp
 private val HEADER_VERTICAL_PADDING = 8.dp
 
+@OptIn(UnstableApi::class)
 @Composable
 fun PlaylistDetailScreen(
     playlistId: Long,

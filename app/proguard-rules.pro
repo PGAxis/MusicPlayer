@@ -20,6 +20,8 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 
+-dontobfuscate
+
 #noinspection ExpensiveKeepRuleInspection
 -keep class org.jaudiotagger.tag.id3.framebody.** { *; }
 -keep class org.jaudiotagger.tag.datatype.** { *; }

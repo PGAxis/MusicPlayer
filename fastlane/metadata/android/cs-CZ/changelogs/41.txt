@@ -1,0 +1,5 @@
+Opravy chyb:
+- Odstraněna obfuskace způsobená R8
+
+Co je nového:
+- Ukládání chytrých playlistů a náhodného přehrávání převedeno z GSON na AXS

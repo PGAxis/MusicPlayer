@@ -1,0 +1,5 @@
+Bug fixes:
+- Removed obfuscation caused by R8
+
+Additions:
+- Switched smart playlist and shuffle saving from GSON to AXS

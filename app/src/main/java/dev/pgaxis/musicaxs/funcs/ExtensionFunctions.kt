@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import com.google.gson.JsonObject
 import dev.pgaxis.musicaxs.models.OrbitSong
 import dev.pgaxis.musicaxs.models.PodcastEpisode
 import dev.pgaxis.musicaxs.models.PodcastFeed
@@ -123,3 +124,6 @@ fun OrbitSong.toQueueItem(): QueueItem = QueueItem(
     source = QueueItemSource.GUEST,
     deviceId = ownerDeviceId
 )
+
+fun JsonObject.first(vararg names: String) =
+    names.firstNotNullOfOrNull { get(it) }
