@@ -547,10 +547,25 @@ class MusicService : MediaSessionService() {
             instance?.reorderDebounced(targetUris)
         }
 
-        fun syncMissingFromPlaylist(context: Context, missing: List<Pair<Int, Song>>) {
-            if (orbitSharedQueueState.value) return
+        @androidx.annotation.MainThread
+        fun syncMissingFromPlaylist(context: Context, playlistSongs: List<Song>): Boolean {
+            if (orbitSharedQueueState.value) return false
             flushPendingMove()
-            val player = playerInstance ?: return
+            val player = playerInstance ?: return false
+
+            // Consume each queued occurrence once, including intentional duplicates.
+            val available = (0 until player.mediaItemCount)
+                .mapNotNull { player.getMediaItemAt(it).localConfiguration?.uri?.toString() }
+                .groupingBy { it }.eachCount().toMutableMap()
+            val missing = mutableListOf<Pair<Int, Song>>()
+            for ([index, song] in playlistSongs.withIndex()) {
+                val uri = song.uri.toString()
+                val remaining = available.getOrDefault(uri, 0)
+                if (remaining > 0) available[uri] = remaining - 1
+                else missing.add(index to song)
+            }
+            if (missing.isEmpty()) return true
+
             val save = ShuffleSave.getInstance(context)
             val settings = SettingsSave.getInstance(context)
 
@@ -564,13 +579,28 @@ class MusicService : MediaSessionService() {
                     if (insertIndex <= settings.lastQueueIndex) settings.lastQueueIndex++
                 }
             } else {
-                for ([insertedSoFar, pair] in missing.withIndex()) {
-                    val [playlistIndex, song] = pair
-                    val insertAt = (playlistIndex + insertedSoFar).coerceIn(0, player.mediaItemCount)
+                for ([playlistIndex, song] in missing) {
+                    val insertAt = playlistIndex.coerceIn(0, player.mediaItemCount)
                     player.addMediaItem(insertAt, song.toMediaItem())
                     if (insertAt <= settings.lastQueueIndex) settings.lastQueueIndex++
                 }
             }
+            return true
+        }
+
+        fun refreshAfterImport(settingsChanged: Boolean) {
+            val service = instance ?: return
+            if (settingsChanged) {
+                isShuffleOn = service.shuffleSave.isShuffled
+                service.currentSource = service.settings.queueSource
+                queueSourceState.value = service.settings.queueSource
+                playlistIdState.value = service.settings.lastPlaylistId
+                service.loadSavedQueue()
+                setRealBarsEnabled(service.settings.realBars)
+            }
+            isLiked = service.playbackPlayer?.currentMediaItem?.itemSource() == QueueItemSource.LOCAL &&
+                currentUri?.let(service.favourites::isFavourite) == true
+            service.mediaSession?.let { service.updateNotificationButtons(it) }
         }
 
         fun initFromSettings(context: Context) {
@@ -1322,23 +1352,7 @@ class MusicService : MediaSessionService() {
                     .minByOrNull { abs(it - savedIndex) }
                     ?: 0
             }
-            val items = queue.map { entry ->
-                MediaItem.Builder()
-                    .setUri(entry.uri.toUri())
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(entry.title)
-                            .setArtist(entry.artist)
-                            .setArtworkUri(entry.uri.toUri())
-                            .setExtras(Bundle().apply {
-                                putString("source", entry.source.name)
-                                entry.deviceId?.let { putString("deviceId", it) }
-                                entry.podcastUrl?.let { putString("podcastUrl", it) }
-                            })
-                            .build()
-                    )
-                    .build()
-            }
+            val items = savedItems(queue)
 
             return Futures.immediateFuture(
                 MediaSession.MediaItemsWithStartPosition(
@@ -1667,39 +1681,45 @@ class MusicService : MediaSessionService() {
         updateNotificationButtons(mediaSession!!)
     }
 
+    private fun savedItems(queue: List<QueueEntry>) = queue.map { entry ->
+        MediaItem.Builder()
+            .setUri(entry.uri.toUri())
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(entry.title)
+                    .setArtist(entry.artist)
+                    .setArtworkUri(entry.uri.toUri())
+                    .setExtras(Bundle().apply {
+                        putString("source", entry.source.name)
+                        entry.deviceId?.let { putString("deviceId", it) }
+                        entry.podcastUrl?.let { putString("podcastUrl", it) }
+                    })
+                    .build()
+            )
+            .build()
+    }
+
+    private fun loadSavedQueue() {
+        val queue = settings.lastQueue
+        val player = playbackPlayer ?: return
+        player.repeatMode = settings.repeatMode
+        if (queue.isEmpty()) {
+            player.clearMediaItems()
+            return
+        }
+        val index = settings.lastQueueIndex.takeIf { queue.getOrNull(it)?.uri == settings.lastSongUri }
+            ?: queue.indexOfFirst { it.uri == settings.lastSongUri }.coerceAtLeast(0)
+        player.setMediaItems(savedItems(queue), index, settings.lastPositionMs)
+        player.prepare()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
 
         if (orbitGuestState.value) return START_NOT_STICKY
         intent?.let {
             if (it.getBooleanExtra(EXTRA_INIT_ONLY, false)) {
-                val settings = SettingsSave.getInstance(this)
-                val uris = settings.lastQueue
-                if (uris.isNotEmpty()) {
-                    val currentIndex = uris.indexOfFirst { entry -> entry.uri == settings.lastSongUri }.coerceAtLeast(0)
-                    val items = uris.map { entry ->
-                        MediaItem.Builder()
-                            .setUri(entry.uri.toUri())
-                            .setMediaMetadata(
-                                MediaMetadata.Builder()
-                                    .setTitle(entry.title)
-                                    .setArtist(entry.artist)
-                                    .setArtworkUri(entry.uri.toUri())
-                                    .setExtras(Bundle().apply {
-                                        putString("source", entry.source.name)
-                                        entry.deviceId?.let { id -> putString("deviceId", id) }
-                                        entry.podcastUrl?.let { url -> putString("podcastUrl", url) }
-                                    })
-                                    .build()
-                            )
-                            .build()
-                    }
-                    playbackPlayer?.apply {
-                        setMediaItems(items, currentIndex, settings.lastPositionMs)
-                        prepare()
-                    }
-                    playbackPlayer?.repeatMode = settings.repeatMode
-                }
+                loadSavedQueue()
                 setOrbitSession(OrbitService.peekInstance()?.currentSession?.value)
                 return START_NOT_STICKY
             }

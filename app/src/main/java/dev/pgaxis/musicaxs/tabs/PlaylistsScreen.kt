@@ -1,6 +1,10 @@
 package dev.pgaxis.musicaxs.tabs
 
 import android.net.Uri
+import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -20,6 +24,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -56,6 +61,7 @@ fun PlaylistsScreen(
     vm: PlaylistsViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val playlists by vm.playlists.collectAsStateWithLifecycle()
     val recentlyAdded by vm.recentlyAdded.collectAsStateWithLifecycle()
     val recentlyPlayed by vm.recentlyPlayed.collectAsStateWithLifecycle()
@@ -83,14 +89,28 @@ fun PlaylistsScreen(
         SmartInfo(stringResource(R.string.pls_scr_favourites), favourites.size, favourites.firstOrNull()?.uri, 0)
     )
 
+    fun reportSkipped(count: Int) {
+        if (count > 0) Toast.makeText(
+            context,
+            resources.getString(R.string.transfer_skipped, count),
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    val scope = rememberCoroutineScope()
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("audio/x-mpegurl")
     ) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         val playlist = exportTargetPlaylist ?: return@rememberLauncherForActivityResult
-        val songs = vm.getSongsForExport(playlist)
-        context.contentResolver.openOutputStream(uri)?.use {
-            M3uHandler.export(context, songs, it)
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use {
+                        M3uHandler.export(context, playlist.songIds, it)
+                    }
+                }
+            }.onSuccess(::reportSkipped).onFailure { Toast.makeText(context, R.string.transfer_failed, Toast.LENGTH_LONG).show() }
         }
         exportTargetPlaylist = null
     }
@@ -99,14 +119,20 @@ fun PlaylistsScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        val songIds = context.contentResolver.openInputStream(uri)?.use {
-            M3uHandler.import(context, it)
-        } ?: emptyList()
-        if (songIds.isNotEmpty()) {
-            pendingImportSongIds = songIds
-            val name = M3uHandler.playlistNameFrom(context, uri)
-            importedName = TextFieldValue(name, selection = TextRange(0, name.length))
-            showNameDialog = true
+        scope.launch {
+            runCatching {
+                val [name, result] = withContext(Dispatchers.IO) {
+                    val ids = checkNotNull(context.contentResolver.openInputStream(uri)).use {
+                        M3uHandler.import(context, it)
+                    }
+                    M3uHandler.playlistNameFrom(context, uri) to ids
+                }
+                check(result.songIds.isNotEmpty())
+                reportSkipped(result.skipped)
+                pendingImportSongIds = result.songIds
+                importedName = TextFieldValue(name, selection = TextRange(0, name.length))
+                showNameDialog = true
+            }.onFailure { Toast.makeText(context, R.string.playlist_failed, Toast.LENGTH_LONG).show() }
         }
     }
 
@@ -122,10 +148,10 @@ fun PlaylistsScreen(
                     contentPadding = PaddingValues(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(smartPlaylists) { (name, size, iconUri, id) ->
+                    items(smartPlaylists) { (name, size, uri, id) ->
                         SmartPlaylistCard(
                             name = name,
-                            iconUri = iconUri,
+                            iconUri = uri,
                             songCount = size,
                             onClick = { onOpenPlaylist(id.toString()) }
                         )

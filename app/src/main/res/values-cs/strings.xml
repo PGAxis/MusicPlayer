@@ -242,4 +242,15 @@
     <string name="orb_join_expired">Platnost žádosti o připojení vypršela.</string>
     <string name="orb_join_update_required">Pro připojení aktualizujte Music.axs na obou zařízeních.</string>
     <string name="orb_join_retry_in">Zkuste to znovu za %1$d s.</string>
+
+    <!-- Transfer strings -->
+    <string name="transfer_title">Přenos nastavení</string>
+    <string name="transfer_plays">Počet přehrání</string>
+    <string name="transfer_hint">Nastavení zahrnuje přiřazení skladeb k albům, frontu a pořadí při náhodném přehrávání. Počty přehrání slouží pro chytré playlisty.</string>
+    <string name="transfer_description">Před importem zkopírujte hudbu do zařízení, do kterého budete nastavení importovat. Import nahradí pouze údaje obsažené v souboru AXS. Playlisty přeneste zvlášť pomocí M3U.</string>
+    <string name="transfer_done">Přenos dokončen</string>
+    <string name="transfer_skipped">Počet přeskočených skladeb bez shody: %1$d</string>
+    <string name="transfer_failed">Přenos se nezdařil. Zkontrolujte soubor a přístup k úložišti.</string>
+    <string name="transfer_orbit">Před importem nastavení se odpojte od Orbitu.</string>
+    <string name="playlist_failed">Playlist se nepodařilo načíst nebo nebyly nalezeny žádné odpovídající skladby.</string>
 </resources>

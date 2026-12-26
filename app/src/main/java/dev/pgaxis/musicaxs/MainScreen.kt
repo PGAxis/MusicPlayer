@@ -49,6 +49,7 @@ import dev.pgaxis.musicaxs.tabs.SongsScreen
 import dev.pgaxis.musicaxs.templates.ExpandablePlayer
 import dev.pgaxis.musicaxs.ui.theme.TextDarkPrimary
 import dev.pgaxis.musicaxs.ui.theme.TextWhitePrimary
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -125,7 +126,7 @@ fun MainScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
-                    coroutineScope.launch {
+                    coroutineScope.launch(Dispatchers.IO) {
                         vm.playlistToQueue.syncQueueWithPlaylist()
                     }
                 }

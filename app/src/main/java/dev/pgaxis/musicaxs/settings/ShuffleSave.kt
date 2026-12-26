@@ -90,6 +90,12 @@ class ShuffleSave private constructor(context: Context) {
         if (index != -1) savedQueue = savedQueue.toMutableList().also { it.removeAt(index) }
     }
 
+    internal fun restore(data: ShuffleData) {
+        savedQueue = data.originalQueue
+        isShuffled = data.isShuffled
+        boundData.flush()
+    }
+
     private fun load() {
         try {
             open()

@@ -234,4 +234,15 @@
     <string name="orb_join_expired">The join request expired.</string>
     <string name="orb_join_update_required">Update Music.axs on both devices to join this session.</string>
     <string name="orb_join_retry_in">Try again in %1$d s.</string>
+
+    <!-- Transfer strings -->
+    <string name="transfer_title">Transfer settings</string>
+    <string name="transfer_plays">Play count</string>
+    <string name="transfer_hint">Settings include album assignments, the queue and shuffle order. Play count powers smart playlists.</string>
+    <string name="transfer_description">Before importing, copy your music to the device that will receive the settings. Import replaces only the sections included in the AXS file. Playlists transfer separately via M3U.</string>
+    <string name="transfer_done">Transfer complete</string>
+    <string name="transfer_skipped">Skipped unmatched tracks: %1$d</string>
+    <string name="transfer_failed">Transfer failed. Check the file and storage access.</string>
+    <string name="transfer_orbit">Disconnect from Orbit before importing settings.</string>
+    <string name="playlist_failed">Could not read the playlist or match any tracks.</string>
 </resources>

@@ -160,6 +160,46 @@ class SettingsSave private constructor(context: Context): ISettings {
         return if (seps.isEmpty()) null else seps.joinToString("|") { Regex.escape(it) }.toRegex()
     }
 
+    internal fun snapshot() = boundSettings.get().copy(tabs = tabs)
+
+    internal fun restore(data: SettingsData) {
+        applyData(data)
+        flush()
+    }
+
+    private fun applyData(s: SettingsData) {
+        lastTabIndex = s.lastTabIndex
+        lastSongUri = s.lastSongUri
+        lastPositionMs = s.lastPositionMs
+        lastDurationMs = s.lastDurationMs
+        lastPlaylistId = s.lastPlaylistId
+        lastSyncedPlaylistHash = s.lastSyncedPlaylistHash
+        lastQueue = s.lastQueue
+        lastQueueIndex = s.lastQueueIndex
+        repeatMode = s.repeatMode
+        queueSource = s.queueSource
+        podcastFeeds = s.podcastFeeds
+        smartLimitInput = s.smartLimitInput
+        maxArtItemsInput = s.maxArtItemsInput
+        hideWhatsAppAudio = s.hideWhatsAppAudio
+        allowYTCnv = s.allowYTCnv
+        theme = s.theme
+        tabs = s.tabs
+        artistSeparator = s.artistSeparator
+        smartLimit = s.smartLimit
+        realBars = s.realBars
+        playFull = s.playFull
+        filteredSongs = s.filteredSongs
+        maxArtItems = s.maxArtItems
+
+        val missingTabs = DEFAULT_TABS.filter { default ->
+            tabs.none { it.tab == default.tab }
+        }
+        if (missingTabs.isNotEmpty()) {
+            tabs = tabs + missingTabs
+        }
+    }
+
     init {
         axsFile.setLogging(on = false)
         axsFile.open()
@@ -169,36 +209,7 @@ class SettingsSave private constructor(context: Context): ISettings {
 
             val s = boundSettings.get()
 
-            lastTabIndex = s.lastTabIndex
-            lastSongUri = s.lastSongUri
-            lastPositionMs = s.lastPositionMs
-            lastDurationMs = s.lastDurationMs
-            lastPlaylistId = s.lastPlaylistId
-            lastSyncedPlaylistHash = s.lastSyncedPlaylistHash
-            lastQueue = s.lastQueue
-            lastQueueIndex = s.lastQueueIndex
-            repeatMode = s.repeatMode
-            queueSource = s.queueSource
-            podcastFeeds = s.podcastFeeds
-            smartLimitInput = s.smartLimitInput
-            hideWhatsAppAudio = s.hideWhatsAppAudio
-            allowYTCnv = s.allowYTCnv
-            theme = s.theme
-            tabs = s.tabs
-            artistSeparator = s.artistSeparator
-            smartLimit = s.smartLimit
-            realBars = s.realBars
-            playFull = s.playFull
-            filteredSongs = s.filteredSongs
-            maxArtItems = s.maxArtItems
-
-            val missingTabs = DEFAULT_TABS.filter { default ->
-                tabs.none { it.tab == default.tab }
-            }
-            if (missingTabs.isNotEmpty()) {
-                tabs = tabs + missingTabs
-            }
-
+            applyData(s)
             isInitializing = false
         } catch (e: Exception) {
             Log.d("SettingsSaveError", e.toString())

@@ -1,0 +1,7 @@
+Bug fixes:
+- Fixed a crash when choosing “Add to” on the song controls screen during an Orbit session
+- Made it easier to reorder songs in the queue
+
+Additions:
+- You can now transfer settings between devices
+- On Android 17 and later, Orbit requests local network access to connect to other devices

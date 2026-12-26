@@ -1,0 +1,7 @@
+Opravy chyb:
+- Opraven pád aplikace při volbě „Přidat do“ na obrazovce ovládání skladby během relace Orbitu
+- Snazší změna pořadí skladeb ve frontě
+
+Co je nového:
+- Nastavení lze nyní přenášet mezi zařízeními
+- Na Androidu 17 a novějším Orbit žádá o přístup k místní síti, aby se mohl připojit k dalším zařízením

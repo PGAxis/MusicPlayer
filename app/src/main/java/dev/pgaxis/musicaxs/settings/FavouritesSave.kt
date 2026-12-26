@@ -3,12 +3,8 @@ package dev.pgaxis.musicaxs.settings
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
-import android.util.Log
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.snapshotFlow
-import com.google.gson.Gson
-import com.google.gson.JsonObject
-import com.google.gson.reflect.TypeToken
 import dev.pgaxis.musicaxs.models.Order
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,8 +24,7 @@ class FavouritesSave private constructor(context: Context) {
             }
     }
 
-    private val path = context.filesDir.resolve("favourites.json")
-    private val gson = Gson()
+    private val store = FavouriteStore(context.filesDir, "favourites")
 
     private val _favourites = mutableStateMapOf<Long, Long>()
 
@@ -69,65 +64,20 @@ class FavouritesSave private constructor(context: Context) {
             .map { it.key }
     }
 
-    fun save() {
-        val favouritesType = object : TypeToken<Map<Long, Long>>() {}.type
+    internal fun snapshot() = FavouriteData(_favourites.keys.sortedBy { _favourites[it] }, order)
 
-        val json = JsonObject().apply {
-            add("favourites", gson.toJsonTree(_favourites.toMap(), favouritesType))
-            addProperty("order", order.name)
-        }
+    private fun save() = store.save(snapshot().ids, order)
 
-        path.writeText(gson.toJson(json))
+    internal fun restore(data: FavouriteData) {
+        applyData(data)
+        save()
+        store.flush()
     }
 
-    fun load() {
-        if (!path.exists()) return
-
-        try {
-            val json = gson.fromJson(path.readText(), JsonObject::class.java)
-                ?: return
-
-            if (json.has("favourites") && json.get("favourites").isJsonObject) {
-                val favouritesType = object : TypeToken<Map<Long, Long>>() {}.type
-
-                val loaded = gson.fromJson<Map<Long, Long>>(
-                    json.getAsJsonObject("favourites"),
-                    favouritesType
-                )
-
-                _order.value = json.get("order")
-                    ?.takeUnless { it.isJsonNull }
-                    ?.asString
-                    ?.let { name ->
-                        runCatching { Order.valueOf(name) }.getOrNull()
-                    }
-                    ?: Order.CUSTOM
-
-                _favourites.clear()
-
-                loaded?.entries
-                    ?.sortedBy { it.value }
-                    ?.forEachIndexed { index, entry ->
-                        _favourites[entry.key] = index.toLong()
-                    }
-            } else {
-                val favouritesType = object : TypeToken<Map<Long, Long>>() {}.type
-                val loaded = gson.fromJson<Map<Long, Long>>(json, favouritesType)
-
-                _order.value = Order.CUSTOM
-                _favourites.clear()
-
-                loaded?.entries
-                    ?.sortedBy { it.value }
-                    ?.forEachIndexed { index, entry ->
-                        _favourites[entry.key] = index.toLong()
-                    }
-
-                save()
-            }
-        } catch (e: Exception) {
-            Log.e("FavSave", "Failed to load favourites", e)
-        }
+    private fun applyData(data: FavouriteData) {
+        _order.value = data.order
+        _favourites.clear()
+        data.ids.forEachIndexed { index, id -> _favourites[id] = index.toLong() }
     }
 
     fun reorder(songIds: List<Long>) {
@@ -193,6 +143,6 @@ class FavouritesSave private constructor(context: Context) {
             ?: throw IllegalArgumentException("Not a MediaStore URI: $uri")
 
     init {
-        load()
+        applyData(store.data)
     }
 }

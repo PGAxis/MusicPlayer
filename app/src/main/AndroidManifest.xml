@@ -29,6 +29,9 @@
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation"
         tools:targetApi="33" />
+    <!-- Android 17+ -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK"
+        tools:targetApi="37"/>
 
     <permission android:name="dev.pgaxis.musicaxs.PLAYLIST_ACCESS" android:protectionLevel="normal" />
 

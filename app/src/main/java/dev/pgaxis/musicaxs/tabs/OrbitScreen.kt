@@ -1,7 +1,5 @@
 package dev.pgaxis.musicaxs.tabs
 
-import android.Manifest
-import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +34,7 @@ import dev.pgaxis.musicaxs.LocalPlayerBarTotalHeight
 import dev.pgaxis.musicaxs.R
 import dev.pgaxis.musicaxs.models.AlphabetScroller
 import dev.pgaxis.musicaxs.models.OrbitSong
+import dev.pgaxis.musicaxs.orbit.orbitPermissions
 import dev.pgaxis.musicaxs.orbit.DiscoveredHost
 import dev.pgaxis.musicaxs.orbit.OrbitCaptureActivity
 import dev.pgaxis.musicaxs.orbit.OrbitConnectionState
@@ -99,15 +98,10 @@ fun OrbitScreen(vm: OrbitViewModel = viewModel()) {
     val currentSession by vm.currentSession.collectAsStateWithLifecycle()
     val joinFailure by vm.guestJoinFailure.collectAsStateWithLifecycle()
 
-    val discoveryPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-        Manifest.permission.NEARBY_WIFI_DEVICES
-    else
-        Manifest.permission.ACCESS_FINE_LOCATION
-
     val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) vm.onDiscoveryPermissionGranted()
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        vm.refreshOrbitPermissions()
     }
 
     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
@@ -164,7 +158,7 @@ fun OrbitScreen(vm: OrbitViewModel = viewModel()) {
                     ) {
                         Text(stringResource(R.string.orb_perm_ask), textAlign = TextAlign.Center)
                         Spacer(Modifier.height(12.dp))
-                        Button(onClick = { permissionLauncher.launch(discoveryPermission) }) {
+                        Button(onClick = { permissionLauncher.launch(orbitPermissions()) }) {
                             Text(stringResource(R.string.song_scr_grant))
                         }
                     }

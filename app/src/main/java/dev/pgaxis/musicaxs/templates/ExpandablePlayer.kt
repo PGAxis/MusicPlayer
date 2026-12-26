@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.util.lerp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -353,20 +354,19 @@ fun ExpandablePlayer(
                     val queueWidthDp = if (isLandscape) with(density) { (fullWidthPx / 2f).toDp() }
                     else with(density) { fullWidthPx.toDp() }
                     val gradientHeightDp = 24.dp
-                    val gradientHeightPx = with(density) { gradientHeightDp.toPx() }
-                    val queueBottomPaddingPx = if (isLandscape) 0f
-                    else controlsHeightPx + gradientHeightPx
+                    val bottomInset = if (isLandscape) 0.dp
+                    else with(density) { controlsHeightPx.toDp() } + gradientHeightDp
 
                     Box(
                         modifier = Modifier
+                            .zIndex(1f)
                             .width(queueWidthDp)
-                            .then(
-                                if (isLandscape) Modifier.fillMaxHeight()
-                                else Modifier.padding(bottom = with(density) { queueBottomPaddingPx.toDp() })
-                            )
+                            .fillMaxHeight()
                             .offset { IntOffset(rawQueueOffset.roundToInt(), 0) }
                             .anchoredDraggable(queuePanelState, Orientation.Horizontal)
-                            .background(MaterialTheme.colorScheme.background)
+                            // Cover the metadata behind the gap and the controls as the panel slides.
+                            .background(animatedBg)
+                            .padding(bottom = bottomInset)
                     ) {
                         QueueScreen(
                             onBack = { scope.launch { queuePanelState.animateTo(QueuePanelState.Hidden) } },
@@ -401,6 +401,7 @@ fun ExpandablePlayer(
                     // -- Controls overlay (pinned to bottom, always on top)
                     Column(
                         modifier = Modifier
+                            .zIndex(2f)
                             .then(
                                 if (isLandscape) Modifier
                                     .align(Alignment.BottomEnd)

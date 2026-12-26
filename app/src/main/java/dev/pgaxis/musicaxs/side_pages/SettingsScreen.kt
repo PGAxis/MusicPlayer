@@ -63,6 +63,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -84,6 +85,19 @@ import dev.pgaxis.musicaxs.services.Theme
 import dev.pgaxis.musicaxs.templates.ListDivider
 import dev.pgaxis.musicaxs.templates.SideScreenHeader
 
+@Composable
+private fun themeOptions() = mapOf(
+    Theme.CYAN to stringResource(R.string.set_vm_cyan),
+    Theme.EMBER to stringResource(R.string.set_vm_ember),
+    Theme.AETHER to stringResource(R.string.set_vm_aether),
+    Theme.PHOSPHOR to stringResource(R.string.set_vm_phosphor),
+    Theme.BORDO to stringResource(R.string.set_vm_bordo),
+    Theme.VOID to stringResource(R.string.set_vm_void),
+    Theme.CHALK to stringResource(R.string.set_vm_chalk),
+    Theme.SUNSHINE to stringResource(R.string.set_vm_sunshine),
+    Theme.GRAYSCALE to stringResource(R.string.set_vm_grayscale)
+)
+
 enum class SettingsEntryType {
     TEXT,
     NUMBER
@@ -101,6 +115,7 @@ fun SettingsScreen(
     vm: SettingsViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val openTransfer = rememberTransferDialogs(vm, onScan)
     val ytcnvReady = remember { vm.isYTCnvInstalled(context) }
 
     Column(
@@ -208,13 +223,13 @@ fun SettingsScreen(
             SettingsGroup(title = stringResource(R.string.set_scr_customization), initiallyExpanded = false) {
                 SettingsDropdownRow(
                     title = stringResource(R.string.set_scr_theme),
-                    options = vm.themeOptions,
-                    selected = vm.selectedTheme
+                    options = themeOptions(),
+                    selected = vm.settings.theme
                 ) { vm.onThemeChanged(it as Theme) }
 
                 ListDivider(hasArt = false)
 
-                var realBars by remember { mutableStateOf(vm.settings.realBars) }
+                var realBars by remember(vm.settings.realBars) { mutableStateOf(vm.settings.realBars) }
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
@@ -289,7 +304,7 @@ fun SettingsScreen(
                 SettingsDropdownRow(
                     title = stringResource(R.string.language),
                     options = vm.langOptions,
-                    selected = vm.selectedLang
+                    selected = LocalConfiguration.current.locales[0].language
                 ) { vm.onLanguageChange(it as String) }
 
                 if (ytcnvReady) {
@@ -303,6 +318,13 @@ fun SettingsScreen(
                         vm.onAllowYTCnvChanged(it)
                     }
                 }
+
+                ListDivider(hasArt = false)
+
+                SettingsActionRow(
+                    title = stringResource(R.string.transfer_title),
+                    onClick = openTransfer
+                ) { }
 
                 ListDivider(hasArt = false)
 

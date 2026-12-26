@@ -1,13 +1,10 @@
 package dev.pgaxis.musicaxs.tabs
 
-import android.Manifest
 import android.app.Application
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.pgaxis.musicaxs.models.OrbitSong
+import dev.pgaxis.musicaxs.orbit.hasOrbitPermissions
 import dev.pgaxis.musicaxs.orbit.DiscoveredHost
 import dev.pgaxis.musicaxs.orbit.OrbitConnectionState
 import dev.pgaxis.musicaxs.orbit.OrbitPeerIdentity
@@ -60,12 +57,7 @@ class OrbitViewModel(application: Application) : AndroidViewModel(application) {
 
     private var discoveryTimeoutJob: Job? = null
 
-    private val discoveryPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-        Manifest.permission.NEARBY_WIFI_DEVICES
-    else
-        Manifest.permission.ACCESS_FINE_LOCATION
-
-    private val _hasPermission = MutableStateFlow(hasDiscoveryPermission())
+    private val _hasPermission = MutableStateFlow(context.hasOrbitPermissions())
     private val _selectedOwnerId = MutableStateFlow<String?>(null)
 
     private var userHasChosen = false
@@ -129,8 +121,8 @@ class OrbitViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onDiscoveryPermissionGranted() {
-        _hasPermission.value = true
+    fun refreshOrbitPermissions() {
+        _hasPermission.value = context.hasOrbitPermissions()
     }
 
     fun selectSession() {
@@ -142,10 +134,6 @@ class OrbitViewModel(application: Application) : AndroidViewModel(application) {
         userHasChosen = true
         _selectedOwnerId.value = deviceId
     }
-
-    private fun hasDiscoveryPermission(): Boolean =
-        ContextCompat.checkSelfPermission(context, discoveryPermission) ==
-                PackageManager.PERMISSION_GRANTED
 
     fun startSession() {
         _discoveryTimedOut.value = false

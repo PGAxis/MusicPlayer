@@ -1,3 +1,4 @@
+
 package dev.pgaxis.musicaxs.side_pages
 
 import android.app.Activity
@@ -9,27 +10,51 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.annotation.OptIn
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.media3.common.util.UnstableApi
 import dev.pgaxis.musicaxs.CurrentSong
 import dev.pgaxis.musicaxs.R
 import dev.pgaxis.musicaxs.repositories.SongRepository
 import dev.pgaxis.musicaxs.services.MusicService
 import dev.pgaxis.musicaxs.templates.AddToSheet
+import dev.pgaxis.musicaxs.templates.QueueDropdown
 
+@OptIn(UnstableApi::class)
 @Composable
 fun SongControlScreen(
     currentSong: CurrentSong,
@@ -39,7 +64,6 @@ fun SongControlScreen(
 ) {
     val context = LocalContext.current
 
-    var menuExpanded  by remember { mutableStateOf(false) }
     var showAddToSheet by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
@@ -79,7 +103,9 @@ fun SongControlScreen(
     ) {
         // -- Header
         Row(modifier = Modifier.fillMaxWidth()) {
-            IconButton(onClick = onCollapse, shape = RoundedCornerShape(0.dp), modifier = Modifier.size(45.dp).padding(horizontal = 5.dp)) {
+            IconButton(onClick = onCollapse, shape = RoundedCornerShape(0.dp), modifier = Modifier
+                .size(45.dp)
+                .padding(horizontal = 5.dp)) {
                 Icon(
                     painter = painterResource(R.drawable.back),
                     contentDescription = "Back",
@@ -89,33 +115,13 @@ fun SongControlScreen(
 
             Spacer(Modifier.weight(1f))
 
-            Box {
-                IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp)) {
-                    Icon(painterResource(R.drawable.settings), "Song options",
-                        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(25.dp))
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    modifier = Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("See details", color = MaterialTheme.colorScheme.onSecondaryContainer) },
-                        onClick = {
-                            menuExpanded = false
-                            onSeeDetail(Uri.encode(currentSong.songUri.toString()))
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Add to", color = MaterialTheme.colorScheme.onSecondaryContainer) },
-                        onClick = { menuExpanded = false; showAddToSheet = true }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                        onClick = { menuExpanded = false; showDeleteDialog = true }
-                    )
-                }
-            }
+            QueueDropdown(
+                source = currentSong.source,
+                lastOptionText = stringResource(R.string.delete),
+                onSeeDetails = { onSeeDetail(Uri.encode(currentSong.songUri.toString())) },
+                onAddTo = { showAddToSheet = true },
+                onLastOption = { showDeleteDialog = true }
+            )
         }
 
         Spacer(Modifier.height(15.dp))
@@ -157,8 +163,8 @@ fun SongControlScreen(
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Delete song") },
-            text = { Text("\"${currentSong.title}\" will be permanently deleted from your device. This action is irreversible.") },
+            title = { Text(stringResource(R.string.song_row_delete)) },
+            text = { Text(stringResource(R.string.song_row_delete_desc, currentSong.title)) },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteDialog = false
@@ -188,10 +194,10 @@ fun SongControlScreen(
                             if (deleted > 0) MusicService.removeAllFromQueue(context, currentSong.songUri)
                         }
                     }
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showDeleteDialog = false }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }

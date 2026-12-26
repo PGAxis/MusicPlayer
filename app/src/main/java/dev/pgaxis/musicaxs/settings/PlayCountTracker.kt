@@ -100,6 +100,15 @@ class PlayCountTracker private constructor(context: Context) {
             .take(limit)
             .map { it.key }
 
+    @Synchronized
+    internal fun snapshot() = boundData.get().copy()
+
+    @Synchronized
+    internal fun restore(data: PlayData) {
+        entries = data.records.associate { it.uri to PlayEntry(it.count, it.lastPlayedMs) }
+        boundData.flush()
+    }
+
     private fun load() {
         try {
             open()

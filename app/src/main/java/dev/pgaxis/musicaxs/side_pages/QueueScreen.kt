@@ -201,7 +201,10 @@ fun QueueScreen(
                                 isPlaying = if (sharedQueue) keyed.first == currentEntryId else index == currentIndex,
                                 onRemoveFrom = { vm.removeAt(index) },
                                 dragHandleModifier = Modifier.draggableHandle(
-                                    onDragStarted = { if (sharedQueue) vm.onDragStarted(keyed.first) },
+                                    onDragStarted = {
+                                        if (sharedQueue) vm.onDragStarted(keyed.first)
+                                        userHasScrolled = true
+                                    },
                                     onDragStopped = { vm.onDragStopped() }
                                 ),
                                 unavailable = unavailable,

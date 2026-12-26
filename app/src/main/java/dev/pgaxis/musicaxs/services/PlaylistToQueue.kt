@@ -10,11 +10,21 @@ import dev.pgaxis.musicaxs.models.Song
 import dev.pgaxis.musicaxs.repositories.PlaylistRepository
 import dev.pgaxis.musicaxs.repositories.SongRepository
 import dev.pgaxis.musicaxs.settings.SettingsSave
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class PlaylistToQueue(
     private val context: Context
 ) {
     private val settings = SettingsSave.getInstance(context)
+
+    // Process-wide lock so overlapping syncs (e.g. one from the ON_START
+    // observer and one from a library scan) can never both queue the same song.
+    private companion object {
+        val syncMutex = Mutex()
+    }
 
     @OptIn(UnstableApi::class)
     private fun isCurrentPlaylist(playlistId: Long): Boolean {
@@ -59,40 +69,35 @@ class PlaylistToQueue(
     }
 
     @OptIn(UnstableApi::class)
-    fun syncQueueWithPlaylist() {
+    suspend fun syncQueueWithPlaylist() {
         if (MusicService.orbitSharedQueueState.value || settings.queueSource != QueueSource.PLAYLIST) return
         val playlistId = settings.lastPlaylistId
-        val playlist = PlaylistRepository.getInstance(context).playlistById(playlistId) ?: return
 
-        val currentHash = playlist.songIds.stableHash(playlistId)
-        if (currentHash == settings.lastSyncedPlaylistHash) return
+        syncMutex.withLock {
+            // Re-check inside the lock: state may have changed while waiting.
+            if (MusicService.orbitSharedQueueState.value || settings.queueSource != QueueSource.PLAYLIST) return@withLock
+            if (playlistId != settings.lastPlaylistId) return@withLock
 
-        val player = MusicService.playerInstance ?: return
-        val songsById = SongRepository.getInstance().songs.value.associateBy { it.id }
-        val playlistSongs = playlist.songIds.mapNotNull { songsById[it] }
-        if (playlistSongs.isEmpty()) return
+            val playlist = PlaylistRepository.getInstance(context).playlistById(playlistId) ?: return@withLock
 
-        val liveUris = (0 until player.mediaItemCount)
-            .mapNotNull { player.getMediaItemAt(it).localConfiguration?.uri?.toString() }
-        val availableByUri = liveUris.groupingBy { it }.eachCount().toMutableMap()
+            val currentHash = playlist.songIds.stableHash(playlistId)
+            if (currentHash == settings.lastSyncedPlaylistHash) return@withLock
 
-        val missing = mutableListOf<Pair<Int, Song>>()
-        for ([index, song] in playlistSongs.withIndex()) {
-            val uri = song.uri.toString()
-            val remaining = availableByUri.getOrDefault(uri, 0)
-            if (remaining > 0) {
-                availableByUri[uri] = remaining - 1
-            } else {
-                missing.add(index to song)
+            val songsById = SongRepository.getInstance().songs.value.associateBy { it.id }
+            val playlistSongs = playlist.songIds.mapNotNull { songsById[it] }
+            if (playlistSongs.isEmpty()) return@withLock
+
+            // Both callers run on IO. Read and update the live queue in one main-thread
+            // turn, and keep the lock until insertion and hash recording have finished.
+            val synced = withContext(Dispatchers.Main.immediate) {
+                if (!isCurrentPlaylist(playlistId) || settings.queueSource != QueueSource.PLAYLIST) {
+                    return@withContext false
+                }
+                if (!MusicService.syncMissingFromPlaylist(context, playlistSongs)) return@withContext false
+                settings.lastSyncedPlaylistHash = currentHash
+                true
             }
+            if (synced) settings.flush()
         }
-        if (missing.isEmpty()) return
-
-        Handler(Looper.getMainLooper()).post {
-            MusicService.syncMissingFromPlaylist(context, missing)
-        }
-
-        settings.lastSyncedPlaylistHash = currentHash
-        settings.flush()
     }
 }

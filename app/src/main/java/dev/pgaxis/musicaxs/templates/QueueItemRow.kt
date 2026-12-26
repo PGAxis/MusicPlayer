@@ -2,10 +2,10 @@ package dev.pgaxis.musicaxs.templates
 
 import android.annotation.SuppressLint
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,17 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -37,7 +31,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.util.UnstableApi
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import dev.pgaxis.musicaxs.R
@@ -45,8 +41,8 @@ import dev.pgaxis.musicaxs.models.QueueItem
 import dev.pgaxis.musicaxs.models.QueueItemSource
 import dev.pgaxis.musicaxs.services.MusicService
 import kotlinx.coroutines.Dispatchers
-import androidx.core.net.toUri
 
+@OptIn(UnstableApi::class)
 @SuppressLint("ModifierParameter")
 @Composable
 fun QueueItemRow(
@@ -60,7 +56,6 @@ fun QueueItemRow(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
-    var menuExpanded by remember { mutableStateOf(false) }
     val isSongPlaying by MusicService.isPlayingState.collectAsStateWithLifecycle()
 
     Row(
@@ -129,37 +124,12 @@ fun QueueItemRow(
             tint = MaterialTheme.colorScheme.primary
         )
 
-        Box {
-            IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    painter = painterResource(R.drawable.settings),
-                    contentDescription = "Item options",
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-                modifier = Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
-            ) {
-                if (item.source == QueueItemSource.LOCAL) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.see_details), color = MaterialTheme.colorScheme.onSecondaryContainer) },
-                        onClick = {
-                            menuExpanded = false
-                            onSeeDetails(Uri.encode(item.uri))
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.add_to), color = MaterialTheme.colorScheme.onSecondaryContainer) },
-                        onClick = { menuExpanded = false; onAddTo() }
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.rm_from_queue), color = MaterialTheme.colorScheme.onSecondaryContainer) },
-                    onClick = { menuExpanded = false; onRemoveFrom() }
-                )
-            }
-        }
+        QueueDropdown(
+            source = item.source,
+            lastOptionText = stringResource(R.string.rm_from_queue),
+            onSeeDetails = { onSeeDetails(Uri.encode(item.uri)) },
+            onAddTo = onAddTo,
+            onLastOption = onRemoveFrom
+        )
     }
 }

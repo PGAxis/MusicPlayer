@@ -1,7 +1,6 @@
 package dev.pgaxis.musicaxs.tabs
 
 import android.app.Application
-import android.content.ContentUris
 import android.content.Context
 import android.database.ContentObserver
 import android.provider.MediaStore
@@ -117,13 +116,6 @@ class PlaylistsViewModel(application: Application) : AndroidViewModel(applicatio
     fun createFromImport(name: String, songIds: List<Long>) {
         viewModelScope.launch(Dispatchers.IO) {
             repo.create(name, songIds)
-        }
-    }
-
-    fun getSongsForExport(playlist: Playlist): List<Song> {
-        return playlist.songIds.mapNotNull { id ->
-            val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
-            songRepo.resolveSong(uri)
         }
     }
 

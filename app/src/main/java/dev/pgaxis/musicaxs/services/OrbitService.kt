@@ -1,16 +1,13 @@
 package dev.pgaxis.musicaxs.services
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.util.Log
 import androidx.annotation.OptIn
-import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.media3.common.util.UnstableApi
 import dev.pgaxis.musicaxs.models.OrbitSong
+import dev.pgaxis.musicaxs.orbit.hasOrbitPermissions
 import dev.pgaxis.musicaxs.orbit.DiscoveredHost
 import dev.pgaxis.musicaxs.orbit.IncomingMessage
 import dev.pgaxis.musicaxs.orbit.OrbitAudioAccess
@@ -343,19 +340,9 @@ class OrbitService private constructor(context: Context) {
 
     // ---- Session control -----------------------------------------------------------------
 
-    private fun discoveryPermission(): String =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-            Manifest.permission.NEARBY_WIFI_DEVICES
-        else
-            Manifest.permission.ACCESS_FINE_LOCATION
-
-    private fun hasDiscoveryPermission(): Boolean =
-        ContextCompat.checkSelfPermission(appContext, discoveryPermission()) ==
-                PackageManager.PERMISSION_GRANTED
-
     @OptIn(UnstableApi::class)
     fun startSession(sessionName: String = DEFAULT_SESSION_NAME) {
-        if (!hasDiscoveryPermission()) {
+        if (!appContext.hasOrbitPermissions()) {
             connectionManager.reportMissingPermission()
             return
         }
@@ -368,7 +355,7 @@ class OrbitService private constructor(context: Context) {
     }
 
     fun discoverSessions() {
-        if (!hasDiscoveryPermission()) {
+        if (!appContext.hasOrbitPermissions()) {
             connectionManager.reportMissingPermission()
             return
         }
@@ -378,7 +365,7 @@ class OrbitService private constructor(context: Context) {
 
     @OptIn(UnstableApi::class)
     fun joinSession(host: DiscoveredHost, sessionName: String = DEFAULT_SESSION_NAME) {
-        if (!hasDiscoveryPermission()) {
+        if (!appContext.hasOrbitPermissions()) {
             connectionManager.reportMissingPermission()
             return
         }
@@ -401,8 +388,8 @@ class OrbitService private constructor(context: Context) {
             Log.w("Orbit", "Ignoring unrecognised QR payload: $payload")
             return
         }
-        if (!hasDiscoveryPermission()) {
-            Log.w("Orbit", "QR join blocked: discovery permission missing")
+        if (!appContext.hasOrbitPermissions()) {
+            Log.w("Orbit", "QR join blocked: Orbit permission missing")
             connectionManager.reportMissingPermission()
             return
         }
